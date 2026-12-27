@@ -29,7 +29,8 @@ body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/1.4 "
   -webkit-user-select:none;user-select:none;overflow:hidden;transition:background .35s,color .35s}
 /* glass mode: the window shows the blurred desktop through a tinted page (see ApplyGlass in the engine) */
 html.glass{--surface:color-mix(in srgb,var(--bg) 55%,transparent);--panelS:color-mix(in srgb,var(--panel) 62%,transparent)}
-html.glass body{background:color-mix(in srgb,var(--bg) var(--op),transparent);border-radius:var(--wr,14px);overflow:hidden}
+body{border-radius:var(--wr,14px);overflow:hidden}   /* matches the window's rounded shape, glass or solid */
+html.glass body{background:color-mix(in srgb,var(--bg) var(--op),transparent)}
 /* glass + Wallpaper theme: a frosted copy of the wallpaper region behind the window, aligned to the screen, over the real acrylic */
 #wp{position:fixed;left:-40px;top:-40px;right:-40px;bottom:-40px;z-index:0;display:none;background-repeat:no-repeat;filter:blur(22px) saturate(1.25);opacity:.88;pointer-events:none}
 #wp::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) var(--op),transparent)}
@@ -51,8 +52,9 @@ a{color:var(--accent)}
   opacity:0;animation:glow 4s steps(12,jump-none) infinite;will-change:opacity}
 @keyframes glow{0%,100%{opacity:0}50%{opacity:1}}
 .hdr .t{flex:1;min-width:0}
+.hdr .t .wx{font-style:normal}
 .hdr .t b{display:block;font-size:17px;color:var(--accent);letter-spacing:.2px}
-.hdr .t span{font-size:11.5px;color:var(--muted)}
+.hdr .t span{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .icon-btn{width:34px;height:34px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--muted);display:grid;place-items:center;font-size:16px;transition:background .15s,color .15s,transform .1s}
 .icon-btn:hover{background:var(--panelS);color:var(--text)}
 .icon-btn:active{transform:scale(.94)}
@@ -153,6 +155,7 @@ select.field option{background:var(--bg);color:var(--text)}
 .phase.now{border-color:color-mix(in srgb,var(--accent) 65%,transparent)}
 #warmchart{display:block;width:100%;height:190px;margin-top:12px;border-radius:12px;background:var(--graphBg)}
 .timef{width:84px;text-align:center;font-variant-numeric:tabular-nums}
+.cb.off{opacity:.45;pointer-events:none}
 .warnline{display:flex;gap:8px;align-items:flex-start;font-size:11.5px;margin-top:10px;padding:8px 10px;border-radius:10px;
   background:color-mix(in srgb,#ffb347 14%,transparent);border:1px solid color-mix(in srgb,#ffb347 35%,transparent);color:var(--text)}
 /* segmented */
@@ -169,6 +172,29 @@ select.field option{background:var(--bg);color:var(--text)}
 .mon{position:relative;overflow:hidden}
 .mon .ind{margin-top:10px;border-left:3px solid var(--accent);padding-left:12px;max-height:0;opacity:0;transition:max-height .45s cubic-bezier(.2,.7,.2,1),opacity .35s,margin .35s;margin-top:0}
 .mon.split .ind{max-height:220px;opacity:1;margin-top:10px}
+/* ---- compact flyout: tighter spacing, smaller readouts and switches; explanations live in tooltips ---- */
+html.fly .hdr{padding:7px 12px 6px;gap:10px}
+html.fly .hdr .logo{width:28px;height:28px;border-radius:9px;font-size:15px}
+html.fly .hdr .t b{font-size:15px}
+html.fly .hdr .t span{font-size:10.5px}
+html.fly .scroll{padding:2px 10px 10px}
+html.fly .sec{margin:9px 0 3px;font-size:10px;letter-spacing:1.2px}
+html.fly .card{padding:8px 12px 9px;margin-top:4px}
+html.fly .sl{margin-top:0}
+html.fly .sl .lab{margin-bottom:-2px}
+html.fly .sl .lab .v{font-size:16px}
+html.fly .sl.small .lab .v{font-size:14px}
+html.fly input[type=range]{height:22px}
+html.fly .ticks{margin:0 0 3px;gap:3px 12px}
+html.fly .note{margin-top:3px;font-size:11px}
+html.fly .sw{gap:8px;font-size:13px}
+html.fly .sw .k{width:34px;height:20px}
+html.fly .sw .k::after{width:14px;height:14px}
+html.fly .sw input:checked+.k::after{transform:translateX(14px)}
+html.fly .btn.sm{padding:3px 9px;font-size:12px}
+html.fly .mon .name{font-size:14px}
+html.fly .mon.split .ind{margin-top:6px}
+html.fly .row.tight{margin-top:6px}
 .mon .name{font-weight:700;font-size:15px}
 .badge{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--surface);border:1px solid var(--line);color:var(--muted)}
 .mon.split .badge{color:var(--accent);border-color:var(--accent)}
@@ -207,7 +233,9 @@ table.hk td:first-child{font-weight:600;white-space:nowrap}
 table.hk td{text-align:center}
 table.sch{width:100%;border-collapse:separate;border-spacing:0 6px}
 table.sch th{color:var(--muted);font-size:11.5px;font-weight:600;text-align:left}
-table.sch td{padding:0 4px}
+table.sch td{padding:0 3px}
+table.sch input[type=number]{width:54px;padding-left:4px;padding-right:4px}
+.when{gap:6px;flex-wrap:nowrap}
 .status{font-size:12.5px;color:var(--muted);line-height:1.5}
 .toast{position:fixed;z-index:60;left:50%;bottom:18px;transform:translate(-50%,20px);background:var(--panelS);border:1px solid var(--accent);color:var(--text);padding:9px 16px;border-radius:12px;opacity:0;transition:all .3s;pointer-events:none;box-shadow:var(--shadow);font-size:13px}
 .toast.on{opacity:1;transform:translate(-50%,0)}
@@ -285,6 +313,18 @@ html.idle.aurora #amb::before{animation-play-state:paused}
 'use strict';
 const post = (...a) => window.chrome?.webview?.postMessage(a.join('|'));
 const VIEW = window.SD_VIEW || 'flyout';
+if(VIEW==='flyout') document.documentElement.classList.add('fly');
+/* the flyout window takes the height its content needs (the engine caps it at the screen's height) */
+let lastFit=0;
+function fitFlyout(){
+  if(VIEW!=='flyout' || !S) return;
+  const sc=$('.scroll'), hd=$('#hdr'); if(!sc || !hd || !sc.lastElementChild || innerWidth<200) return;
+  const r=sc.getBoundingClientRect();
+  const need=hd.offsetHeight + (sc.lastElementChild.getBoundingClientRect().bottom - r.top + sc.scrollTop) + parseFloat(getComputedStyle(sc).paddingBottom);
+  const px=Math.ceil(need*(devicePixelRatio||1));
+  if(Math.abs(px-lastFit)>2){ lastFit=px; post('fitHeight', px); }
+}
+function scheduleFit(){ requestAnimationFrame(fitFlyout); clearTimeout(scheduleFit.t); scheduleFit.t=setTimeout(fitFlyout,520); }
 let S = null;                       // last state from AutoHotkey
 let capturing = '';                 // "master:HWUp" or "mon:2:SWUp" while a hotkey is being captured
 let page = 'brightness';            // settings nav
@@ -348,8 +388,11 @@ function sliderMoved(el){
   const v=+el.value, min=+el.min||0, max=+el.max||100;
   el.style.setProperty('--p',((v-min)/(max-min)*100)+'%');
   const o=$('#v_'+el.id);
-  if(o){ o.textContent=el.dataset.fmt==='warm' ? warmLabel(v, el.dataset.zero||'Off') : (el.dataset.scale ? (v*+el.dataset.scale).toFixed(1) : v)+(el.dataset.suffix??'%'); o.classList.add('bump'); setTimeout(()=>o.classList.remove('bump'),150); }
+  if(o){ o.textContent=el.dataset.fmt==='warm' ? warmLabel(v, el.dataset.zero||'Off') : el.dataset.fmt==='dark' ? darkPct(v) : (el.dataset.scale ? (v*+el.dataset.scale).toFixed(1) : v)+(el.dataset.suffix??'%'); o.classList.add('bump'); setTimeout(()=>o.classList.remove('bump'),150); }
 }
+/* darkest level: the engine's MaxSoftwareDarkness (0..255) as the share of brightness taken away at 0 % (max 95 %) */
+const darkFloor=v=>Math.max(0.05,1-(+v)/255);
+const darkPct=v=>Math.round((1-darkFloor(v))*100)+'%';
 /* warmth 0..100 maps to 6500 K (neutral) .. 1900 K, the same formula as the engine's WarmthToKelvin */
 const warmK=v=>Math.round(6500-(Math.max(0,Math.min(100,v))/100)*4600);
 const warmLabel=(v,zero='Off')=>+v? `${warmK(v)} K` : zero;
@@ -380,7 +423,7 @@ function transitionNote(ws){
   return `Each part of the day begins at its time and takes this long to reach its warmth: Bedtime at ${bed} is fully warm at ${plus(bed,ws.fade)}, and Daytime at ${day} is back to neutral by ${plus(day,ws.fade)}.`;
 }
 function sw(id,label,on,cmd){ return `<label class="sw"><input type="checkbox" id="${id}" ${on?'checked':''} data-cmd="${cmd}"><span class="k"></span><span>${label}</span></label>`; }
-function cb(id,label,on,cmd,cls=''){ return `<label class="cb ${cls}"><input type="checkbox" id="${id}" ${on?'checked':''} data-cmd="${cmd}"><span class="b"></span><span>${label}</span></label>`; }
+function cb(id,label,on,cmd,cls='',dis=false){ return `<label class="cb ${cls} ${dis?'off':''}"><input type="checkbox" id="${id}" ${on?'checked':''} ${dis?'disabled':''} data-cmd="${cmd}"><span class="b"></span><span>${label}</span></label>`; }
 /* hotkeys are stored in AutoHotkey notation (^Up, #Down, +!F9, XButton1); show them the way people say them */
 const KEY_NAMES={LButton:'Left click',RButton:'Right click',MButton:'Middle click',XButton1:'Mouse back',XButton2:'Mouse forward',
   WheelUp:'Wheel up',WheelDown:'Wheel down',PgUp:'Page Up',PgDn:'Page Down',NumpadAdd:'Num +',NumpadSub:'Num −',NumpadMult:'Num *',NumpadDiv:'Num /',Escape:'Esc'};
@@ -397,7 +440,11 @@ function keyBox(val,id){ const cap=capturing===id; return `<kbd class="${cap?'ca
 const app = $('#app');
 app.addEventListener('input', e=>{
   const el=e.target;
-  if(el.type==='range' && el.dataset.cmd){ sliderMoved(el); post(...el.dataset.cmd.split('|'), el.value); }
+  if(el.type==='range' && el.dataset.cmd){
+    sliderMoved(el); post(...el.dataset.cmd.split('|'), el.value);
+    /* the curve preview follows these two sliders while they are dragged (the page does not re-render mid-drag) */
+    if(S && (el.id==='factor' || el.id==='maxdark')){ if(el.id==='factor') S.factor=+el.value; else S.maxDark=+el.value; drawCurve(); }
+  }
   else if(el.type==='color' && el.dataset.slot) el.parentElement.style.background=el.value;
 });
 app.addEventListener('change', e=>{
@@ -433,10 +480,10 @@ function commitWs(el){
 app.addEventListener('focusout', e=>{ if(e.target.dataset && e.target.dataset.ws) commitWs(e.target); });
 app.addEventListener('keydown', e=>{
   if(e.key==='Enter' && e.target.dataset && e.target.dataset.ws) e.target.blur();
-  if(e.key==='Enter' && e.target.id==='locq'){ searchPlace(); e.target.blur(); }   /* blur so the results are shown at once */
+  if(e.key==='Enter' && (e.target.id==='locq' || e.target.id==='locq2')){ searchPlace(e.target.id); e.target.blur(); }   /* blur so the results are shown at once */
 });
 let lastPlaceQuery='';
-function searchPlace(){ const el=$('#locq'); const q=(el?el.value:'').replace(/\|/g,' ').trim(); if(!q) return; lastPlaceQuery=q; post('env','search',q); }
+function searchPlace(id='locq'){ const el=$('#'+id); const q=(el?el.value:'').replace(/\|/g,' ').trim(); if(!q) return; lastPlaceQuery=q; post('env','search',q); }
 app.addEventListener('click', e=>{
   /* segmented buttons switch at once; the state push that follows confirms it */
   const sb=e.target.closest('.seg button');
@@ -464,46 +511,78 @@ function header(sub, closeCmd){
   return `<div class="hdr" id="hdr"><div class="logo">☀</div><div class="t"><b>Smart Dimmer</b><span>${sub}</span></div>${right}</div>`;
 }
 
+/* The flyout's header line: the place and its weather while the automatic or Sky theme uses them (they are why
+   the colours change), otherwise the version. */
+function wxIcon(code, night){
+  const c=+code;
+  if(c<=1) return night?'🌙':'☀️';
+  if(c===2) return night?'☁️':'⛅';
+  if(c===3) return '☁️';
+  if(c===45||c===48) return '🌫️';
+  if(c>=95) return '⛈️';
+  if((c>=71&&c<=77)||c===85||c===86) return '❄️';
+  return '🌧️';
+}
+function flyoutSubtitle(){
+  const env=S.env;
+  if(!env || !env.located || !(env.auto || S.theme==='Sky')) return `v${S.version} · drag to move`;
+  const place=esc(String(env.place).split(',')[0].trim());
+  const wx=env.wx;
+  if(!wx) return `<i class="wx" title="${esc(env.place)}">📍 ${place}</i>`;
+  const tip=`${env.place}: ${String(wx.text).toLowerCase()}${wx.temp!==''?', '+wx.temp+' °C':''}${wx.source?'\nFrom '+wx.source+(wx.at?', '+wx.at:''):''}`;
+  return `<i class="wx" title="${esc(tip)}">📍 ${place} · ${wxIcon(wx.code, env.tod==='Night')} ${wx.temp!==''?wx.temp+'° ':''}${esc(String(wx.text).toLowerCase())}</i>`;
+}
+
 /* ---------- flyout ---------- */
 /* The flyout is for everyday adjusting only; everything you set once lives in Settings. */
 function renderFlyout(){
-  const anySplit = S.monitors.some(m=>m.split);
-  let h = header(`v${S.version} · drag to move`) + `<div class="scroll stagger">`;
-  h += `<div class="sec">Brightness</div>`;
-  if(anySplit) h += `<div class="card"><div class="muted">The shared sliders are hidden while a screen uses its own sliders. Turn off <b>Own sliders</b> on every screen to bring them back.</div></div>`;
-  else {
-    /* per-screen ticks under each shared slider: untick a screen to stop that adjustment on it at once */
-    const appliesTo=(tick)=>`<div class="ticks"><span class="lbl">Applies to</span>${S.monitors.map(m=>tick('f',m,esc(m.name))).join('')}</div>`;
+  let h = header(flyoutSubtitle()) + `<div class="scroll stagger">`;
+  /* Brightness: the shared sliders (while any screen follows them, ticks listing those screens), then every screen
+     with its Own sliders switch; a screen's own sliders open right under its name */
+  const followers=S.monitors.filter(m=>!m.split);
+  h += `<div class="sec" title="Backlight changes the monitor itself. Software brightness darkens the picture and can go below the monitor's minimum. Untick a screen to leave it alone; switch on Own sliders to give a screen its own levels.">Brightness</div>`;
+  if(followers.length){
+    const appliesTo=(tick)=>`<div class="ticks"><span class="lbl">Applies to</span>${followers.map(m=>tick('f',m,esc(m.name))).join('')}</div>`;
     h += `<div class="card">${slider('hw','Backlight',S.hw,'setHW')}${appliesTo(tickBL)}${slider('sw','Software brightness',S.sw,'setSW')}${appliesTo(tickSW)}
-      <div style="margin-top:12px">${sw('link','Move both together',S.linkHWSW,'setLinkHWSW')}</div>
-      <div class="note">Backlight changes the monitor itself. Software brightness darkens the picture and can go below the monitor's minimum. Untick a screen to leave it alone.</div></div>`;
+      <div class="row tight">${sw('link','Move both together',S.linkHWSW,'setLinkHWSW')}</div></div>`;
   }
-  /* warmth: its own section below Brightness; each screen has its own Warmth tick */
-  h += `<div class="sec">Warmth</div><div class="card">${warmSlider(S.warmth)}<div class="ticks"><span class="lbl">Applies to</span>${S.monitors.map(m=>tickWM('f',m,esc(m.name))).join('')}</div>
-      <div class="note">Shifts the colours towards orange to cut blue light in the evening. Works on its own: a screen does not need software brightness for it.</div>
-      <div class="row between" style="margin-top:12px">${sw('wsOn','Change warmth by time of day',S.warmSched.enabled,'warmSched|enabled')}
-        <button class="btn sm ghost" onclick="post('openSettings','warmth')">Edit ›</button></div>
-      ${S.warmSched.enabled?`<div class="row between" style="gap:10px;align-items:flex-start"><div class="note">${esc(S.warmSched.status)}</div>${S.warmSched.paused?`<button class="btn sm" style="margin-top:6px" onclick="post('warmSched','resume')">Resume</button>`:''}</div>`:''}
-      ${S.nightLight?`<div class="warnline"><span>⚠</span><span>Windows Night Light is on as well. Both tint the screen, so they add up; turn one of them off.</span></div>`:''}</div>`;
-  h += `<div class="sec">Screens</div>`;
   for(const m of S.monitors){
     h += `<div class="card mon ${m.split?'split':''}"><div class="row between"><div class="row"><span class="name">${esc(m.name)}</span>${m.primary?'<span class="badge">Main</span>':''}</div>
       ${sw('own'+m.idx,'Own sliders',m.split,'setSplit|'+m.idx)}</div>
-      ${anySplit && !m.split ? `<div class="ticks" style="margin:10px 0 0">${tickBL('c',m)}${tickSW('c',m)}</div>` : ''}
       <div class="ind">${slider('mhw'+m.idx,'Backlight',m.hw,'setMonHW|'+m.idx,true,tickBL('o',m),!m.backlight)}${slider('msw'+m.idx,'Software brightness',m.sw,'setMonSW|'+m.idx,true,tickSW('o',m,'Software brightness'),!m.dim)}</div></div>`;
   }
-  const sc=S.sched;
-  h += `<div class="sec">Schedule</div><div class="card"><div class="row between">${sw('schedOn','Change brightness by time of day',sc.enabled,'sched|enabled')}
-      <button class="btn sm ghost" onclick="post('openSettings','schedule')">Edit ›</button></div>
-      ${sc.enabled?`<div class="note">${esc(sc.status1)}</div>`:''}</div>`;
+  /* warmth: its own section below Brightness; each screen has its own Warmth tick */
+  h += `<div class="sec" title="Shifts the colours towards orange to cut blue light in the evening. Works on its own: a screen does not need software brightness for it.">Warmth</div><div class="card">${warmSlider(S.warmth)}<div class="ticks"><span class="lbl">Applies to</span>${S.monitors.map(m=>tickWM('f',m,esc(m.name))).join('')}</div>
+      <div class="row between tight">${sw('wsOn','Change warmth by time of day',S.warmSched.enabled,'warmSched|enabled')}
+        <button class="btn sm ghost" onclick="post('openSettings','warmth')">Edit ›</button></div>
+      ${S.warmSched.enabled?`<div class="row between" style="gap:10px;align-items:flex-start"><div class="note">${esc(S.warmSched.status)}</div>${S.warmSched.paused?`<button class="btn sm" style="margin-top:6px" onclick="post('warmSched','resume')">Resume</button>`:''}</div>`:''}
+      ${S.nightLight?`<div class="warnline"><span>⚠</span><span>Windows Night Light is on as well. Both tint the screen, so they add up; turn one of them off.</span></div>`:''}</div>`;
   h += `</div>`;
   return h;
 }
 
 /* ---------- settings ---------- */
 /* one topic per page; every page opens with a line saying what it is for */
-const NAV=[['brightness','☀','Brightness'],['warmth','🌙','Warmth'],['screens','🖥','Screens'],['hotkeys','⌨','Hotkeys'],['schedule','⏰','Schedule'],['appearance','🎨','Appearance'],['general','⚙','General']];
-const PAGE_ALIAS={monitors:'screens', displays:'screens', defaults:'general', nightlight:'warmth'};
+const NAV=[['brightness','☀','Brightness'],['warmth','🌙','Warmth'],['hotkeys','⌨','Hotkeys'],['schedule','⏰','Schedule'],['appearance','🎨','Appearance'],['general','⚙','General']];
+const PAGE_ALIAS={screens:'brightness', monitors:'brightness', displays:'brightness', defaults:'general', nightlight:'warmth'};
+/* a schedule row's time: a clock time, or sunrise / sunset with an offset in minutes ("sunset-30") */
+function sunTime(t){ const m=/^\s*(sunrise|sunset)\s*(?:([+-])\s*(\d{1,3}))?\s*$/i.exec(t||''); return m ? {name:m[1].toLowerCase(), off:m[3]?+(m[2]+m[3]):0} : null; }
+function rowWhen(r,n){
+  const sun=sunTime(r.time), opt=(v,l,on)=>`<option value="${esc(v)}" ${on?'selected':''}>${l}</option>`;
+  const kind=`<select class="field" style="width:90px" id="sk${n}" data-sched="${n}|time">${opt(sun?(r.at||'07:00'):r.time,'Time',!sun)}${opt('sunrise','Sunrise',sun&&sun.name==='sunrise')}${opt('sunset','Sunset',sun&&sun.name==='sunset')}</select>`;
+  if(!sun) return `<div class="row when">${kind}<input class="field center" id="st${n}" style="width:80px" value="${esc(r.time)}" data-sched="${n}|time" placeholder="07:30"></div>`;
+  const offs=[-120,-90,-60,-45,-30,-15,0,15,30,45,60,90,120]; if(!offs.includes(sun.off)) offs.push(sun.off), offs.sort((a,b)=>a-b);
+  return `<div class="row when">${kind}<select class="field" id="so${n}" style="width:128px" data-sched="${n}|time">${offs.map(o=>opt(sun.name+(o>0?'+':'')+(o||''), o?Math.abs(o)+' min '+(o<0?'before':'after'):'Exactly', o===sun.off)).join('')}</select></div>${r.at?`<div class="muted small" style="margin:3px 0 0 8px">Today at ${r.at}</div>`:''}`;
+}
+/* sun times on the Schedule page: today's times, or a place search while no place is chosen */
+let placeEdit=false;
+function sunCard(rows,env){
+  if(!rows.some(r=>sunTime(r.time))) return '';
+  if(env.located && !placeEdit) return `<div class="row between" style="margin-top:8px;gap:10px"><span class="muted small">☀ Today in ${esc(String(env.place).split(',')[0])}: sunrise ${env.rise||'none'}, sunset ${env.set||'none'}</span><button class="btn sm ghost" onclick="placeEdit=true;render()">Change place</button></div>`;
+  return `<div style="margin-top:12px"><div class="name">Where are you?</div><div class="note" style="margin-top:2px">Sunrise and sunset are worked out on this PC from your town's position.</div>
+    <div class="row" style="gap:8px;margin-top:8px"><input class="field" id="locq2" style="flex:1" placeholder="Search for your city or town" value="${esc(lastPlaceQuery)}"><button class="btn sm" onclick="searchPlace('locq2')">${env.searching?'Searching…':'Search'}</button>${env.located?`<button class="btn sm ghost" onclick="placeEdit=false;render()">Cancel</button>`:''}</div>
+    ${env.results.length?`<div class="places">${env.results.map((r,i)=>`<button class="place" onclick="lastPlaceQuery='';placeEdit=false;post('env','pick',${i+1})">📍 ${esc(r.label)}</button>`).join('')}</div>`:''}</div>`;
+}
 function intro(title, text){ return `<div class="intro"><h2>${title}</h2><p>${text}</p></div>`; }
 function renderSettings(){
   let h = header('Settings', 'hideSettings') + `<div class="settings"><div class="nav">`;
@@ -512,19 +591,39 @@ function renderSettings(){
 
   /* brightness */
   h += `<div class="page ${page==='brightness'?'on':''} stagger" id="p_brightness">
-    ${intro('Brightness','How the brightness sliders and hotkeys behave. The sliders themselves are in the flyout: click the tray icon.')}
+    ${intro('Brightness','How the brightness sliders and hotkeys behave, and what each screen responds to. The sliders themselves are in the flyout: click the tray icon.')}
     <div class="card">${sw('link2','Move backlight and software brightness together',S.linkHWSW,'setLinkHWSW')}
       <div class="sl small" style="margin-top:10px"><div class="lab"><span class="n">Hotkey step</span><span class="v" id="v_step">${S.step}%</span></div><input type="range" min="1" max="20" value="${S.step}" id="step" data-cmd="setStep" style="--p:${(S.step-1)/19*100}%"></div>
-      <div class="note">How much one hotkey press changes the brightness.</div>
-      <div style="margin-top:12px">${sw('smooth','Smooth transitions',S.smooth,'setSmooth')}</div>
-      <div class="note">Fades software brightness and warmth over a fifth of a second instead of jumping, when they change by more than a few percent. The backlight changes at the monitor's own pace.</div></div>
+      <div class="note">How much one hotkey press changes the brightness.</div></div>
     <div class="sec">Software dimming curve</div><div class="card"><div class="grid2"><div>
       <div class="row between"><span class="muted">Type</span><span class="seg"><button class="${S.curve==='linear'?'on':''}" onclick="post('setCurve','linear')">Linear</button><button class="${S.curve==='exponential'?'on':''}" onclick="post('setCurve','exponential')">Exponential</button></span></div>
-      <div style="margin-top:10px">${cb('inv','Invert curve',S.invert,'setInvert')}</div>
-      <div class="sl small"><div class="lab"><span class="n">Curve factor</span><span class="v" id="v_factor">${(S.factor/10).toFixed(1)}</span></div><input type="range" min="10" max="50" value="${S.factor}" id="factor" data-cmd="setFactor" data-suffix="" data-scale="0.1" style="--p:${(S.factor-10)/40*100}%"></div>
-      <div class="sl small"><div class="lab"><span class="n">Darkest software level (0–255)</span><span class="v" id="v_maxdark">${S.maxDark}</span></div><input type="range" min="0" max="255" value="${S.maxDark}" id="maxdark" data-cmd="setMaxDark" data-suffix="" style="--p:${S.maxDark/255*100}%"></div>
-      <div class="note">Lower values let software brightness go darker at 0%.</div>
-    </div><div><canvas id="curve" width="420" height="380"></canvas><div class="note">How the software brightness slider maps to the screen. Exponential gives finer control near the dark end.</div></div></div></div></div>`;
+      <div style="margin-top:10px">${cb('inv','Invert curve',S.invert,'setInvert','',S.curve!=='exponential')}</div>
+      <div class="sl small ${S.curve==='exponential'?'':'off'}"><div class="lab"><span class="n">Curve factor</span><span class="v" id="v_factor">${(S.factor/10).toFixed(1)}</span></div><input type="range" min="10" max="50" value="${S.factor}" id="factor" data-cmd="setFactor" data-suffix="" data-scale="0.1" style="--p:${(S.factor-10)/40*100}%" ${S.curve==='exponential'?'':'disabled'}></div>
+      ${S.curve==='exponential'?'':'<div class="note" style="margin-top:2px">Invert and the curve factor shape the exponential curve; choose Exponential to use them.</div>'}
+      <div class="sl small"><div class="lab"><span class="n">How dark 0 % gets</span><span class="v" id="v_maxdark">${darkPct(S.maxDark)}</span></div><input type="range" min="0" max="242" value="${Math.min(242,S.maxDark)}" id="maxdark" data-cmd="setMaxDark" data-fmt="dark" style="--p:${S.maxDark/255*100}%"></div>
+      <div class="note">How much software brightness dims the picture at 0 %. The slider's whole range is spread between this and normal, so every step changes the picture.</div>
+    </div><div><canvas id="curve" width="420" height="380"></canvas><div class="note">How the software brightness slider maps to the screen. Exponential gives finer control near the dark end.</div></div></div></div>`;
+  const idl=S.idle;
+  h += `<div class="sec">When you are away</div><div class="card"><div class="row between">${sw('idle','Dim the screens when the PC is not being used',idl.enabled,'idle|enabled')}<button class="btn sm" onclick="post('idle','preview')">Preview</button></div>
+      <div class="grid2" style="margin-top:10px;gap:28px"><div class="sl small ${idl.enabled?'':'off'}"><div class="lab"><span class="n">After</span><span class="v" id="v_idlemin">${idl.minutes} min</span></div><input type="range" min="1" max="60" value="${idl.minutes}" id="idlemin" data-cmd="idle|minutes" data-suffix=" min" style="--p:${(idl.minutes-1)/59*100}%" ${idl.enabled?'':'disabled'}></div>
+      <div class="sl small ${idl.enabled?'':'off'}"><div class="lab"><span class="n">Dim to</span><span class="v" id="v_idlelvl">${idl.level}%</span></div><input type="range" min="5" max="90" value="${idl.level}" id="idlelvl" data-cmd="idle|level" style="--p:${(idl.level-5)/85*100}%" ${idl.enabled?'':'disabled'}></div></div>
+      <div class="note">Moving the mouse or pressing a key brings the brightness back at once. Not used while a video, call or full-screen program is running. The level is a share of the current picture on every screen, and never darker than <b>How dark 0 % gets</b> above.</div></div>`;
+  /* screens (part of the Brightness page) */
+  h += `<div class="sec" id="sec_screens">Screens</div><div class="row between" style="gap:10px;margin-top:2px"><span class="muted small">What each screen responds to, and which screen is the main one.</span><button class="btn sm" onclick="post('identify')">👁 Identify screens</button></div>`;
+  for(const m of S.monitors){
+    h += `<div class="card"><div class="row between"><div class="row"><span class="name">${esc(m.name)}</span><span class="badge">#${m.idx}</span>${m.primary?'<span class="badge">Main</span>':''}</div>
+      <span class="muted small">${m.split?'Uses its own sliders':'Uses the shared sliders'}</span></div>
+      <div class="row" style="gap:22px;margin-top:10px;flex-wrap:wrap">${cb('bl'+m.idx,'Change its backlight',m.backlight,'setBacklight|'+m.idx)}${cb('sdim'+m.idx,'Change its software brightness',m.dim,'setDim|'+m.idx)}${cb('swarm'+m.idx,'Apply warmth',m.warm,'setWarm|'+m.idx)}</div></div>`;
+  }
+  h += `<div class="note">The same ticks are in the flyout for quick switching. Unticked, Smart Dimmer leaves that adjustment alone on the screen: software brightness and warmth go back to normal at once, the backlight stays where it is. Warmth does not need software brightness: a screen can be warmed without being dimmed. Backlight works on screens that support DDC/CI (most external monitors) and on laptop panels; software brightness works on every screen.</div>`;
+  const pd=S.primary||{};
+  h += `<div class="sec">Main screen</div><div class="card"><div class="row between" style="gap:16px">
+      <div><div><span class="name">${esc(pd.name||'?')}</span> <span class="muted">${pd.count||0} screen${pd.count===1?'':'s'} connected</span></div>
+      <div class="status" style="margin-top:4px">Power check: ${esc(pd.power||'off')}${pd.lastEvent?'<br>'+esc(pd.lastEvent):''}</div></div>
+      <button class="btn primary" onclick="post('flipPrimary')">⇄ Make the next screen main</button></div>
+    <div style="margin-top:12px">${sw('pguard','Switch the main screen automatically when it loses power',pd.guard,'setPrimaryGuard')}</div>
+    <div class="note">Checks the main screen every 5 seconds over DDC/CI; after 3 failed checks in a row, while another screen is on, the next screen becomes main. Ignored while Windows itself has the screens off. Laptop panels cannot be checked.</div></div></div>`;     /* closes the Brightness page */
+
 
   /* warmth: f.lux-style schedule with three parts of the day */
   const ws=S.warmSched;
@@ -541,25 +640,7 @@ function renderSettings(){
     <div class="grid3">${ws.phases.map(phaseCard).join('')}</div>
     <div class="card"><div class="row between" style="gap:16px;flex-wrap:wrap"><span>Transition</span><span class="seg">${[[0,'Instant'],[20,'20 min'],[60,'1 hour'],[120,'2 hours']].map(([v,l])=>`<button class="${ws.fade===v?'on':''}" onclick="post('warmSched','fade',${v})">${l}</button>`).join('')}</span></div>
       <div class="note">${transitionNote(ws)}</div></div>
-    <div class="note">Moving a part's slider shows that warmth on the screens for a moment. Which screens are warmed is set with the Warmth ticks in the flyout or on the Screens page. Moving the flyout's Warmth slider pauses the schedule until the next part of the day.</div></div>`;
-
-  /* screens */
-  h += `<div class="page ${page==='screens'?'on':''} stagger" id="p_screens">
-    ${intro('Screens','What each screen responds to, and which screen is the main one.')}
-    <div class="row" style="justify-content:flex-end;margin-top:6px"><button class="btn sm" onclick="post('identify')">👁 Identify screens</button></div>`;
-  for(const m of S.monitors){
-    h += `<div class="card"><div class="row between"><div class="row"><span class="name">${esc(m.name)}</span><span class="badge">#${m.idx}</span>${m.primary?'<span class="badge">Main</span>':''}</div>
-      <span class="muted small">${m.split?'Uses its own sliders':'Uses the shared sliders'}</span></div>
-      <div class="row" style="gap:22px;margin-top:10px;flex-wrap:wrap">${cb('bl'+m.idx,'Change its backlight',m.backlight,'setBacklight|'+m.idx)}${cb('sdim'+m.idx,'Change its software brightness',m.dim,'setDim|'+m.idx)}${cb('swarm'+m.idx,'Apply warmth',m.warm,'setWarm|'+m.idx)}</div></div>`;
-  }
-  h += `<div class="note">The same ticks are in the flyout for quick switching. Unticked, Smart Dimmer leaves that adjustment alone on the screen: software brightness and warmth go back to normal at once, the backlight stays where it is. Warmth does not need software brightness: a screen can be warmed without being dimmed. Backlight works on screens that support DDC/CI (most external monitors) and on laptop panels; software brightness works on every screen.</div>`;
-  const pd=S.primary||{};
-  h += `<div class="sec">Main screen</div><div class="card"><div class="row between" style="gap:16px">
-      <div><div><span class="name">${esc(pd.name||'?')}</span> <span class="muted">${pd.count||0} screen${pd.count===1?'':'s'} connected</span></div>
-      <div class="status" style="margin-top:4px">Power check: ${esc(pd.power||'off')}${pd.lastEvent?'<br>'+esc(pd.lastEvent):''}</div></div>
-      <button class="btn primary" onclick="post('flipPrimary')">⇄ Make the next screen main</button></div>
-    <div style="margin-top:12px">${sw('pguard','Switch the main screen automatically when it loses power',pd.guard,'setPrimaryGuard')}</div>
-    <div class="note">Checks the main screen every 5 seconds over DDC/CI; after 3 failed checks in a row, while another screen is on, the next screen becomes main. Ignored while Windows itself has the screens off. Laptop panels cannot be checked.</div></div></div>`;
+    <div class="note">Moving a part's slider shows that warmth on the screens for a moment. Which screens are warmed is set with the Warmth ticks in the flyout or under Screens on the Brightness page. Moving the flyout's Warmth slider pauses the schedule until the next part of the day.</div></div>`;
 
   /* hotkeys */
   h += `<div class="page ${page==='hotkeys'?'on':''} stagger" id="p_hotkeys">
@@ -570,21 +651,24 @@ function renderSettings(){
   h += `</table><div class="note">A screen's own row changes only that screen, and switches it to its own sliders.</div></div>
     <div class="card"><div class="row between"><span>Make the next screen main</span>${keyBox(S.hotkeys.master.Flip,'master:Flip')}</div></div>
     <div class="card">${sw('osd','Show an on-screen indicator',S.osd,'setOsd')}
-      <div class="note">When a brightness hotkey is used, a small bar near the bottom of the screen shows the new level for a moment. It appears on the screen that changed, or for the all-screens keys, on the screen under the mouse.</div></div></div>`;
+      <div class="note">When a brightness hotkey is used, a small bar near the bottom of the screen shows the new level for a moment. It appears on the screen that changed, or for the all-screens keys, on the screen under the mouse.</div></div>
+    <div class="sec">Mouse wheel on the tray icon</div><div class="card"><div class="row between" style="gap:10px;flex-wrap:wrap"><span>Scrolling changes</span><span class="seg">${[['off','Nothing'],['auto','Automatic'],['hw','Backlight'],['sw','Software']].map(([v,l])=>`<button class="${S.trayWheel===v?'on':''}" onclick="post('setTrayWheel','${v}')">${l}</button>`).join('')}</span></div>
+      <div class="sl small" style="margin-top:10px"><div class="lab"><span class="n">Change per notch</span><span class="v" id="v_traystep">${S.trayStep}%</span></div><input type="range" min="1" max="20" value="${S.trayStep}" id="traystep" data-cmd="setTrayStep" style="--p:${(S.trayStep-1)/19*100}%"></div>
+      <div class="note">Point at the Smart Dimmer icon in the taskbar and turn the wheel. It changes the screen the icon is on: that screen's own sliders if it has them, otherwise the shared ones. <b>Automatic</b> uses the backlight where Smart Dimmer controls it, and software brightness where it does not.</div></div></div>`;
 
   /* schedule */
   const sc=S.sched;
   h += `<div class="page ${page==='schedule'?'on':''} stagger" id="p_schedule">
-    ${intro('Schedule','Set brightness by time of day. Adjusting brightness by hand pauses the schedule until its next time. Warmth has its own schedule on the Warmth page.')}
+    ${intro('Schedule','Set brightness by time of day, by the clock or by sunrise and sunset. Adjusting brightness by hand pauses the schedule until its next time. Warmth has its own schedule on the Warmth page.')}
     <div class="card"><div class="row between">${sw('sched2','Change brightness by time of day',sc.enabled,'sched|enabled')}<button class="btn sm" onclick="post('sched','applyNow')">Apply now</button></div>
     <div class="status" style="margin-top:8px">${esc(sc.status1)}<br>${esc(sc.status2)}</div></div>
-    <div class="card"><table class="sch"><tr><th>On</th><th>Time (HH:mm)</th><th>Backlight %</th><th>Software %</th><th></th></tr>`;
+    <div class="card"><table class="sch"><tr><th>On</th><th>When</th><th>Backlight %</th><th>Software %</th><th></th></tr>`;
   sc.rows.forEach((r,i)=>{ const n=i+1; h += `<tr><td>${cb('sr'+n,'',r.on,'sched|row|'+n+'|on')}</td>
-    <td><input class="field center" style="width:80px" value="${esc(r.time)}" data-sched="${n}|time" placeholder="07:30"></td>
-    <td><input class="field center" style="width:70px" type="number" min="0" max="100" value="${r.hw}" data-sched="${n}|hw"></td>
-    <td><input class="field center" style="width:70px" type="number" min="0" max="100" value="${r.sw}" data-sched="${n}|sw"></td>
+    <td>${rowWhen(r,n)}</td>
+    <td><input class="field center" type="number" min="0" max="100" value="${r.hw}" data-sched="${n}|hw"></td>
+    <td><input class="field center" type="number" min="0" max="100" value="${r.sw}" data-sched="${n}|sw"></td>
     <td><button class="btn sm ghost" onclick="post('sched','useCurrent',${n})">Use current</button></td></tr>`; });
-  h += `</table></div><div class="card"><div class="sl small"><div class="lab"><span class="n">Fade into each entry over</span><span class="v" id="v_fade">${sc.fade} min</span></div><input type="range" min="0" max="120" value="${sc.fade}" id="fade" data-cmd="sched|fade" data-suffix=" min" style="--p:${sc.fade/120*100}%"></div>
+  h += `</table>${sunCard(sc.rows,S.env)}</div><div class="card"><div class="sl small"><div class="lab"><span class="n">Fade into each entry over</span><span class="v" id="v_fade">${sc.fade} min</span></div><input type="range" min="0" max="120" value="${sc.fade}" id="fade" data-cmd="sched|fade" data-suffix=" min" style="--p:${sc.fade/120*100}%"></div>
     <div style="margin-top:8px">${cb('schind','Also change screens that use their own sliders',sc.includeIndependent,'sched|includeIndependent')}</div>
     <div class="note">Entries wrap past midnight: before the first time of the day, the last entry applies.</div></div></div>`;
 
@@ -619,7 +703,7 @@ function renderSettings(){
       <div class="row">${env.located?`<button class="btn sm" onclick="post('env','refresh')">↻ Update weather</button><button class="btn sm ghost" onclick="post('env','clearPlace')">Forget place</button>`:''}</div></div>
       <div class="row" style="gap:8px;margin-top:10px"><input class="field" id="locq" style="flex:1" placeholder="${env.located?'Search for another city or town':'Search for your city or town'}" value="${esc(lastPlaceQuery)}"><button class="btn sm" onclick="searchPlace()">${env.searching?'Searching…':'Search'}</button></div>
       ${env.results.length?`<div class="places">${env.results.map((r,i)=>`<button class="place" onclick="lastPlaceQuery='';post('env','pick',${i+1})">📍 ${esc(r.label)}</button>`).join('')}</div>`:''}
-      <div class="note">Sunrise and sunset are worked out on this PC from the place's position. Only the current weather comes from the internet: the place's coordinates are sent to Open-Meteo every 20 minutes, and only while the automatic theme or the Sky theme is in use. Weather data by Open-Meteo.com (CC BY 4.0).</div></div>`;
+      <div class="note">Sunrise and sunset are worked out on this PC from the place's position. Only the current weather comes from the internet, every 20 minutes and only while the automatic theme or the Sky theme is in use: the nearest airport's weather report when one is within 50 km (NOAA Aviation Weather Center), otherwise MET Norway's forecast for the hour, otherwise Open-Meteo. Each is sent the place's coordinates (the airport search an area around them). Weather data by NOAA AWC (public domain), MET Norway (CC BY 4.0) and Open-Meteo.com (CC BY 4.0).</div></div>`;
   }
   if(env.auto){
     h += `<div class="card"><div class="muted small" style="margin-bottom:6px">Theme for each part of the day</div><div class="slotgrid">${['Morning','Day','Evening','Night'].map(x=>slotSel(x,false)).join('')}</div>
@@ -655,7 +739,8 @@ function renderSettings(){
   h += `</div></div>`;
   return h;
 }
-function go(p){ page=PAGE_ALIAS[p]||p; render(); const c=$('.content'); if(c) c.scrollTop=0; }
+function go(p){ page=PAGE_ALIAS[p]||p; render(); const c=$('.content'); if(c) c.scrollTop=0;
+  if(p==='screens'||p==='monitors'||p==='displays'){ const sc=$('#sec_screens'); if(sc) sc.scrollIntoView(); } }
 function drawWarmChart(){
   const c=$('#warmchart'), ws=S&&S.warmSched; if(!c||!ws||!ws.curve||!ws.curve.length) return;
   const W=c.clientWidth, H=c.clientHeight; if(!W||!H) return;
@@ -705,9 +790,12 @@ function drawCurve(){
   ctx.strokeStyle=cs.getPropertyValue('--grid').trim(); ctx.setLineDash([3,5]); ctx.lineWidth=1;
   for(let i=1;i<4;i++){ ctx.beginPath(); ctx.moveTo(0,H*i/4); ctx.lineTo(W,H*i/4); ctx.moveTo(W*i/4,0); ctx.lineTo(W*i/4,H); ctx.stroke(); }
   ctx.setLineDash([]); ctx.strokeStyle=cs.getPropertyValue('--accent').trim(); ctx.lineWidth=4; ctx.lineJoin='round'; ctx.lineCap='round';
-  const f=S.factor/10, exp=S.curve==='exponential', inv=!!S.invert, pad=4;
+  const f=S.factor/10, exp=S.curve==='exponential', inv=!!S.invert, pad=4, fl=darkFloor(S.maxDark);
+  /* the darkest level the slider reaches at 0 % */
+  ctx.save(); ctx.strokeStyle=cs.getPropertyValue('--muted').trim(); ctx.setLineDash([6,6]); ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(pad,pad+(1-fl)*(H-2*pad)); ctx.lineTo(W-pad,pad+(1-fl)*(H-2*pad)); ctx.stroke(); ctx.restore();
   ctx.beginPath();
-  for(let i=0;i<=60;i++){ const x=i/60; let y=x; if(exp) y = inv ? Math.pow(x,f) : 1-Math.pow(1-x,f); const px=pad+x*(W-2*pad), py=pad+(1-y)*(H-2*pad); i?ctx.lineTo(px,py):ctx.moveTo(px,py); }
+  for(let i=0;i<=60;i++){ const x=i/60; let y=x; if(exp) y = inv ? Math.pow(x,f) : 1-Math.pow(1-x,f); y=fl+(1-fl)*y; const px=pad+x*(W-2*pad), py=pad+(1-y)*(H-2*pad); i?ctx.lineTo(px,py):ctx.moveTo(px,py); }
   ctx.stroke();
   const g=ctx.createLinearGradient(0,0,0,H); g.addColorStop(0,cs.getPropertyValue('--accent').trim()+'55'); g.addColorStop(1,cs.getPropertyValue('--accent').trim()+'00');
   ctx.lineTo(W-pad,H-pad); ctx.lineTo(pad,H-pad); ctx.closePath(); ctx.fillStyle=g; ctx.fill();
@@ -722,7 +810,7 @@ function render(){
   const tpl=document.createElement('template');
   tpl.innerHTML = VIEW==='flyout' ? renderFlyout() : renderSettings();
   morphChildren(app, tpl.content);
-  if(VIEW!=='flyout'){ drawCurve(); drawWarmChart(); }
+  if(VIEW!=='flyout'){ drawCurve(); drawWarmChart(); } else scheduleFit();
   measureAreas();
 }
 /* ---------- Wallpaper theme: measure how much of this window each colour group really covers, so the engine
@@ -747,7 +835,7 @@ function measureAreas(){
   const order=parts.map(x=>x[0]).join('>');
   if(order!==lastAreaOrder){ lastAreaOrder=order; post('uiAreas', order, parts.map(x=>x[0]+' '+Math.round(x[1]/total*100)+'%').join(', ')); }
 }
-addEventListener('resize', ()=>{ clearTimeout(measureAreas._t); measureAreas._t=setTimeout(measureAreas,150); drawWarmChart(); });
+addEventListener('resize', ()=>{ clearTimeout(measureAreas._t); measureAreas._t=setTimeout(measureAreas,150); drawWarmChart(); if(VIEW==='flyout'){ lastFit=0; scheduleFit(); } });
 setInterval(()=>{ if(VIEW!=='flyout') drawWarmChart(); }, 30000);
 function sameNode(a,b){
   if(a.nodeType!==b.nodeType) return false;

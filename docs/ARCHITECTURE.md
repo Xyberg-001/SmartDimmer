@@ -17,7 +17,7 @@ Smart Dimmer is two parts in one process:
   frosted wallpaper layer while dragging).
 - Page -> engine: `chrome.webview.postMessage("command|arg|arg")`, dispatched by `HandleCommand`
   on a timer so nothing runs inside a WebView2 callback. Commands include `ready`, `setHW`, `setSW`,
-  `setMonHW`, `setMonSW`, `setWarmth`, `setWarm|n|0/1`, `warmSched|enabled|resume|time|level|fade...`, `env|auto|slot|scope|search|pick|clearPlace|refresh...`, `setSmooth`, `setOsd`, `setSplit|n|0/1` (own sliders; `toggleSplit|n` still works), `setDim`,
+  `setMonHW`, `setMonSW`, `setWarmth`, `setWarm|n|0/1`, `setMemSaver`, `warmSched|enabled|resume|time|level|fade...`, `env|auto|slot|scope|search|pick|clearPlace|refresh...`, `setOsd`, `setTrayWheel`, `setTrayStep`, `idle|enabled|minutes|level|preview...`, `setSplit|n|0/1` (own sliders; `toggleSplit|n` still works), `setDim`,
   `setBacklight|n|0/1` (edits the target list), `setTargets`, `toggleLinkAll`, `setLinkHWSW`,
   `setCurve`, `setInvert`, `setFactor`, `setMaxDark`, `setStep`, `capture`, `setTheme`,
   `setThemeColor`, `resetTheme`, `copyPreset`, `setGlass`, `setGlassOpacity`, `setWpIntensity`,
@@ -91,9 +91,24 @@ Smart Dimmer is two parts in one process:
   at the part's length so each part is reached before the next begins. `WarmScheduleTick` runs every
   15 s; a manual warmth change pauses it until the part changes. `WarmScheduleState` sends the page
   a status line and the day's curve (145 samples, noon to noon) for the timeline.
-- Smooth transitions: `ApplyGammaSmooth` keeps what each screen shows (`gammaNow`); a change bigger
-  than 0.04 is eased out over 8 ticks of 25 ms by `GammaAnimTick`. Unchanged values are still
-  written, because Windows resets ramps after sleep or a display change.
+- Keeping it applied: another program or the driver can replace the ramp without any notification, so
+  `GammaWatchTick` reads dimmed or warmed screens back every 2 s (`GammaRampShown`, six sample points),
+  rewrites a ramp that is gone or was refused, and pauses with growing delays when something keeps
+  replacing it. `OnDisplayChange` also reapplies it.
+- Dimming when idle: `IdleTick` compares `A_TimeIdle` with the limit and sleeps for the time left, so it costs
+  nothing while the PC is in use; while dimmed it polls every 100 ms. `idleMul` is a factor applied in
+  `WriteGamma`, the only caller of `SetMonitorGammaRamp` for normal output, so `gammaNow`, the sliders and the
+  schedules are unaffected. `DisplayInUse` reads `SystemExecutionState` (`ES_DISPLAY_REQUIRED`) and
+  `SHQueryUserNotificationState` (full screen).
+- Schedule times: `ScheduleTime` turns a row's text (`HH:mm`, `sunset-30`) into minutes of today, using
+  `SunTimesToday` for sun rows.
+- Tray wheel: Windows sends tray icons no wheel messages. The icon's `WM_MOUSEMOVE` (`OnTrayNotify`) turns on
+  wheel hotkeys limited by `HotIf` to the icon's rectangle, and a 250 ms check turns them off when the mouse
+  has left, so no mouse hook runs the rest of the time.
+- Warmth fades: `ApplyGammaSmooth` keeps what each screen shows (`gammaNow`); a change of the colour
+  tint bigger than 0.04 is eased out over 8 ticks of 25 ms by `GammaAnimTick`, while software
+  brightness is always applied at once. Unchanged values are still written, because Windows resets
+  ramps after sleep or a display change.
 - Windows Night Light: read-only check of the `bluelightreductionstate` CloudStore blob in HKCU
   (byte 18 is `0x15` when on), cached for 5 s.
 - On-screen indicator: a native AutoHotkey window (no WebView2, so it appears at once), created in
@@ -106,7 +121,11 @@ Smart Dimmer is two parts in one process:
 `SunPosition(lat, lon)` computes the sun's elevation and hour angle locally (about 1 degree
 accurate); `TimeOfDayNow()` turns that into Morning, Day, Evening or Night, and `SunTimesToday()`
 finds sunrise and sunset by stepping through the day. Weather and place search go through
-`HttpGetAsync()` (WinHTTP, asynchronous, polled on a timer, 15 s timeout) to Open-Meteo; the JSON
+`HttpGetAsync()` (WinHTTP, asynchronous, polled on a timer, 15 s timeout). `FetchWeather()` tries the
+sources in order of accuracy: the nearest METAR within 50 km and 3 hours (NOAA AWC, `MetarToWeather()`),
+then MET Norway's locationforecast for the current hour (`MetSymbolToWeather()`), then Open-Meteo; each
+answer becomes a WMO weather code, so `WeatherKind()` and the icons do not care where it came from, and
+`weatherNow.source` names it. Place search uses Open-Meteo's geocoding. The JSON
 replies are read with small regex helpers (`JsonNum`, `JsonText`). `EnvTick()` runs every minute
 while the automatic theme or Sky is in use: it fetches the weather when 20 minutes old, recomputes
 the Sky palette (`SkyTheme(elevation, kind)`: keyframes by sun height in HSL, blended towards a
@@ -114,6 +133,14 @@ weather palette) and the automatic palette: `TimeWeights()` gives each part of t
 parts cross-fade around dawn and dusk), `AutoBlendFor()` blends their themes and mixes in the
 weather's theme with `BlendTheme()` (surfaces by `MixHex`; far-apart accents become accent and
 second accent instead of being averaged). The result is `THEMES["Automatic"]`, which has no tile.
+
+## Screen numbers
+
+Per-screen settings, ticks and hotkeys use a fixed screen number. `ScreenSlots()` lists the connected
+screens with their number, AutoHotkey monitor index (`winIdx`), built-in flag and name: the built-in panel
+(DisplayConfig output technology INTERNAL or DISPLAYPORT_EMBEDDED) is always 1; other screens are matched by
+target device path against `[Screens] Slot<n>` and new ones get the next free number. Hardware calls (gamma
+ramp, DDC/CI, window placement) convert to `winIdx`; the list is refreshed on `WM_DISPLAYCHANGE`.
 
 ## Wallpaper theme
 

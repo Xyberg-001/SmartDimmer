@@ -14,22 +14,29 @@
 #SingleInstance Force
 ;@Ahk2Exe-SetName Smart Dimmer
 ;@Ahk2Exe-SetDescription Smart Dimmer - hardware backlight and software dimming for every monitor
-;@Ahk2Exe-SetVersion 1.1.0.0
+;@Ahk2Exe-SetVersion 1.2.0.0
 ;@Ahk2Exe-SetProductName Smart Dimmer
 ;@Ahk2Exe-SetCopyright Copyright (c) 2026 Munib Uddin - MIT License
 #Include lib\WebView2.ahk
 ProcessSetPriority "High"
-A_IconTip := "Smart Dimmer 1.1"
+A_IconTip := "Smart Dimmer 1.2"
 
-global APP_VERSION := "1.1"
+global APP_VERSION := "1.2"
 ; Settings, log and the extracted UI files live next to the exe when that folder is writable (portable use),
-; otherwise (e.g. Program Files) in %LOCALAPPDATA%\SmartDimmer.
+; otherwise (e.g. Program Files) in %LOCALAPPDATA%\SmartDimmer. A folder that already holds the settings stays
+; the data folder even if a write test fails: a busy disk (a recovery scan, for one) can fail a single write, and
+; falling back then started the app on blank settings in a different folder.
 ResolveDataDir() {
-    probe := A_ScriptDir . "\.smartdimmer-write-test"
-    try {
-        FileAppend("", probe)
-        FileDelete(probe)
+    if FileExist(A_ScriptDir . "\SmartDimmerSettings.ini")
         return A_ScriptDir
+    probe := A_ScriptDir . "\.smartdimmer-write-test"
+    Loop 3 {
+        try {
+            FileAppend("", probe)
+            FileDelete(probe)
+            return A_ScriptDir
+        }
+        Sleep(400)
     }
     dir := EnvGet("LOCALAPPDATA") . "\SmartDimmer"
     try DirCreate(dir)
@@ -54,10 +61,11 @@ global monitorSplitMode := Map(), monitorHW := Map(), monitorSW := Map(), dimSta
 global warmStates := Map()               ; per screen: does the warmth filter apply (independent of the Software tick)
 global useDefaultsAtStartup := 0
 global warmth := 0                       ; colour warmth 0..100 (0 = neutral 6500 K, 100 = 1900 K), through the software (gamma) path
-global smoothTransitions := 1            ; fade software brightness and warmth changes over ~200 ms
 global memorySaver := 1                  ; shut WebView2 down a minute after both windows are closed (a few MB instead of ~250 MB)
 global MEMORY_SAVER_DELAY := 60000
 global osdEnabled := 1                      ; on-screen indicator when a brightness hotkey is used
+global trayWheel := "auto", trayWheelStep := 5      ; mouse wheel over the tray icon: "off" | "auto" | "hw" | "sw"; % per notch
+global idleDimEnabled := 0, idleDimMinutes := 5, idleDimLevel := 30     ; dim after minutes without input, to this % of the current picture
 global WARMTH_K_NEUTRAL := 6500, WARMTH_K_WARMEST := 1900
 ; Warmth schedule (f.lux style): three parts of the day, each starting at its time with its own warmth; every
 ; change starts at the part's time and takes warmFadeMin minutes. Separate from the brightness schedule.
@@ -70,7 +78,7 @@ global warmPausedPhase := "", warmLastKey := "", warmPreviewFrom := ""
 global AUTO_SLOTS := ["Morning", "Day", "Evening", "Night", "Cloudy", "Rain", "Snow", "Storm", "Fog"]
 global autoThemeEnabled := 0, autoWeatherScope := "always", autoThemeMap := DefaultAutoThemeMap()
 global locName := "", locLat := "", locLon := "", locResults := [], locSearching := 0
-global weatherNow := {kind: "", code: "", text: "", temp: "", at: "", tick: 0, error: ""}, weatherFetchTick := 0, envLastSig := ""
+global weatherNow := {kind: "", code: "", text: "", temp: "", at: "", tick: 0, error: "", source: ""}, weatherFetchTick := 0, envLastSig := ""
 global autoWeatherStrength := 45                  ; % of the weather theme mixed into the time-of-day theme
 global manualTheme := "Lava Orange"               ; the theme to go back to when the automatic theme is turned off
 global autoLastSig := "", autoLastLabel := ""
@@ -136,7 +144,7 @@ for _name in THEME_ORDER
 ; ---- glass (transparent, blur-behind windows) ----
 global glassEnabled := 0, glassOpacity := 65      ; opacity of the page tint over the blurred desktop, 20..95 %
 global livelyEffects := 1                         ; ambient glows and two-tone gradients from each theme's two accents
-global GLASS_RADIUS := 14                         ; px corner radius of the windows in glass mode (the page uses the same value)
+global GLASS_RADIUS := 14                         ; px corner radius of the windows, glass or solid (the page uses the same value)
 global wpIntensity := 70                          ; Wallpaper theme: how strongly the picture's colours are pushed into the UI (25..100)
 global wpFrost := 0                               ; Wallpaper theme + glass: draw a frosted copy of the wallpaper behind the window (instead of the live blur only)
 ; ---- primary display guard + flipper ----
@@ -459,20 +467,12 @@ ApplyGlass(hwnd, guiObj, bg := "", force := false) {
         st.accent := ""
     last[hwnd] := st
 }
-; Rounded corners in glass mode (Windows 10 has no per-window corner preference, so a window region is used;
-; the client area equals the window rectangle because WM_NCCALCSIZE returns 0). Applied only when the shape
-; (glass on/off, size) changed; returns true when the region was changed (the accent must then be set again).
+; Rounded corners, glass or solid (Windows 10 has no per-window corner preference, so a window region is used;
+; the client area equals the window rectangle because WM_NCCALCSIZE returns 0). Applied only when the size
+; changed; returns true when the region was changed (the glass accent must then be set again).
 ApplyWindowShape(hwnd, w := 0, h := 0) {
-    global glassEnabled, GLASS_RADIUS
-    static last := Map()                        ; hwnd -> "solid" | "w x h"
-    if (!glassEnabled) {
-        if (!last.Has(hwnd) || last[hwnd] != "solid") {
-            DllCall("SetWindowRgn", "Ptr", hwnd, "Ptr", 0, "Int", 1)
-            last[hwnd] := "solid"
-            return true
-        }
-        return false
-    }
+    global GLASS_RADIUS
+    static last := Map()                        ; hwnd -> "w x h"
     if (!w || !h) {
         rc := Buffer(16, 0)
         DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", rc)
@@ -577,20 +577,19 @@ BuildState(host := "") {
     global monitorSplitMode, monitorHW, monitorSW, dimStates, dimmingCurve, invertCurve, exponentialFactor, maxSoftwareDarkness, hardwareStep, warmStates
     global hotkeyUpString, hotkeyDoString, hotkeySWUpString, hotkeySWDoString, monitorHotkeys, capturing, hotkeyFlipString
     global THEME_ORDER, THEMES, themeName, COLOR_SLOTS, useDefaultsAtStartup, startupLink, glassEnabled, glassOpacity, wpIntensity, wpFrost, livelyEffects
-    global schedEnabled, schedFade, schedIncludeIndependent, schedRows, dataDir, warmth, smoothTransitions, osdEnabled, memorySaver
+    global schedEnabled, schedFade, schedIncludeIndependent, schedRows, dataDir, warmth, osdEnabled, memorySaver
     mons := []
-    names := MonitorNamesByIndex()
-    Loop MonitorGetCount() {
-        n := A_Index
-        mons.Push({idx: n, name: names.Has(n) ? names[n] : "Display " . n, split: (monitorSplitMode.Has(n) && monitorSplitMode[n] == 1) ? 1 : 0,
-                   backlight: IsBacklightTarget(n), primary: (n == MonitorGetPrimary()) ? 1 : 0,
+    for e in ScreenSlots() {
+        n := e.slot
+        mons.Push({idx: n, name: e.name, split: (monitorSplitMode.Has(n) && monitorSplitMode[n] == 1) ? 1 : 0,
+                   backlight: IsBacklightTarget(n), primary: (e.winIdx == MonitorGetPrimary()) ? 1 : 0,
                    hw: monitorHW.Has(n) ? monitorHW[n] : currentHardwareBright,
                    sw: monitorSW.Has(n) ? monitorSW[n] : currentSoftwareDim,
                    dim: dimStates.Has(n) ? dimStates[n] : 1, warm: IsWarmTarget(n)})
     }
     monHK := Map()
-    Loop MonitorGetCount() {
-        n := A_Index, o := {}
+    for e in ScreenSlots() {
+        n := e.slot, o := {}
         for kind in ["HWUp", "HWDown", "SWUp", "SWDown"]
             o.%kind% := GetMonitorHotkey(n, kind)
         monHK[String(n)] := o
@@ -603,7 +602,7 @@ BuildState(host := "") {
     lines := ScheduleStatusLines()
     rows := []
     for r in schedRows
-        rows.Push({on: r.on, time: r.time, hw: r.hw, sw: r.sw})
+        rows.Push({on: r.on, time: r.time, hw: r.hw, sw: r.sw, at: ScheduleTime(r.time, &atMins) ? Format("{:02}:{:02}", atMins // 60, Mod(atMins, 60)) : ""})
     return {type: "state", version: APP_VERSION,
         hw: Integer(currentHardwareBright), sw: Integer(currentSoftwareDim), linkHWSW: linkHardwareSoftware, linkAll: linkAllDisplays,
         targets: externalMonitorNum, monitors: mons,
@@ -612,8 +611,9 @@ BuildState(host := "") {
         capturing: capturing, primary: PrimaryDisplayState(),
         theme: themeName, themeOrder: THEME_ORDER, themes: themeMap, colorSlots: COLOR_SLOTS,
         glass: glassEnabled, glassOpacity: glassOpacity, wp: WallpaperLayerState(host), wpIntensity: wpIntensity, wpFrost: wpFrost, lively: livelyEffects,
-        warmth: warmth, warmthK: WarmthToKelvin(warmth), nightLight: WindowsNightLightOn(), smooth: smoothTransitions, osd: osdEnabled,
+        warmth: warmth, warmthK: WarmthToKelvin(warmth), nightLight: WindowsNightLightOn(), osd: osdEnabled,
         warmSched: WarmScheduleState(), env: EnvState(), memSaver: memorySaver,
+        trayWheel: trayWheel, trayStep: trayWheelStep, idle: {enabled: idleDimEnabled, minutes: idleDimMinutes, level: idleDimLevel},
         startup: FileExist(startupLink) ? 1 : 0, useDefaults: useDefaultsAtStartup, dataDir: dataDir,
         sched: {enabled: schedEnabled, fade: schedFade, includeIndependent: schedIncludeIndependent, rows: rows, status1: lines[1], status2: lines[2]}}
 }
@@ -623,7 +623,7 @@ HandleCommand(host, msg) {
     global currentHardwareBright, currentSoftwareDim, linkHardwareSoftware, linkAllDisplays, externalMonitorNum
     global monitorSplitMode, monitorHW, monitorSW, dimStates, dimmingCurve, invertCurve, exponentialFactor, maxSoftwareDarkness, hardwareStep
     global useDefaultsAtStartup, themeName, THEMES, schedRows, glassEnabled, glassOpacity, wpIntensity, wpFrost, settings, dataDir, livelyEffects
-    global warmth, smoothTransitions, osdEnabled, warmStates, autoThemeEnabled, manualTheme, memorySaver, flyout
+    global warmth, osdEnabled, warmStates, autoThemeEnabled, manualTheme, memorySaver, flyout
     p := StrSplit(msg, "|")
     cmd := p[1]
     a := (p.Length >= 2) ? p[2] : "", b := (p.Length >= 3) ? p[3] : "", c := (p.Length >= 4) ? p[4] : "", d := (p.Length >= 5) ? p[5] : "", e := (p.Length >= 6) ? p[6] : ""
@@ -673,6 +673,9 @@ HandleCommand(host, msg) {
             try Run("https://github.com/Xyberg-001/SmartDimmer")
         case "hideFlyout":
             CloseDashboard()
+        case "fitHeight":
+            if (host.view == "flyout" && IsNumber(a))
+                FitFlyoutHeight(host, Integer(a))
         case "identify":
             IdentifyConnectedMonitors()
         case "setHW":
@@ -685,8 +688,6 @@ HandleCommand(host, msg) {
             SetTimer(ApplyWarmthChange, -60)
         case "warmSched":
             HandleWarmSchedCommand(a, b, c)
-        case "setSmooth":
-            smoothTransitions := Integer(a) ? 1 : 0, SaveSettings(), PushState()
         case "setMemSaver":
             memorySaver := Integer(a) ? 1 : 0, SaveSettings(), PushState()
             for h in [flyout, settings]
@@ -696,6 +697,19 @@ HandleCommand(host, msg) {
             osdEnabled := Integer(a) ? 1 : 0, SaveSettings(), PushState()
             if (osdEnabled)
                 ShowOsd("Backlight", currentHardwareBright)          ; a preview on the screen under the mouse
+        case "setTrayWheel":
+            SetTrayWheel(a, ""), SaveSettings(), PushState()
+        case "setTrayStep":
+            SetTrayWheel("", a), SetTimer(SaveSettings, -300)
+        case "idle":
+            if (a == "preview") {
+                PreviewIdleDim()
+                return
+            }
+            SetIdleOptions(a == "enabled" ? b : "", a == "minutes" ? b : "", a == "level" ? b : "")
+            SyncIdleDim(), SetTimer(SaveSettings, -300)
+            if (a == "enabled")
+                PushState()
         case "setMonHW":
             monitorHW[Integer(a)] := Clamp(b), ScheduleApply()
         case "setMonSW":
@@ -724,10 +738,10 @@ HandleCommand(host, msg) {
         case "toggleLinkAll":
             linkAllDisplays := !linkAllDisplays
             if (linkAllDisplays) {
-                list := ""
-                Loop MonitorGetCount()
-                    list .= (A_Index > 1 ? "," : "") . A_Index
-                externalMonitorNum := list
+                list := []
+                for e in ScreenSlots()
+                    list.Push(e.slot)
+                externalMonitorNum := Join(list, ",")
             } else {
                 externalMonitorNum := "2"
             }
@@ -865,7 +879,7 @@ IsWarmTarget(n) {
 SetBacklightTarget(n, on) {
     global externalMonitorNum, linkAllDisplays
     list := []
-    Loop Max(MonitorGetCount(), n) {
+    Loop Max(8, n) {
         i := A_Index
         if ((i == n) ? on : IsBacklightTarget(i))
             list.Push(i)
@@ -935,17 +949,19 @@ ApplyPendingChanges() {
     UpdateDisplayState(), SaveSettings(), PushState()
 }
 ; Hotkeys: at most one hardware update per 100 ms while a key auto-repeats.
+; Hotkeys: the new level is taken and the on-screen bar shown at once; the screens are updated straight after the key
+; press has been handled (a one-shot timer), so the bar never waits for the monitor. Presses that arrive while a
+; monitor write is still in progress are merged: the next write sends the latest level. The windows get the new
+; state a moment later.
 RequestDisplayUpdate() {
-    static lastApply := 0, pending := false
+    global lastHwActivityTick
     NoteManualAdjust()
-    flush() {
-        pending := false, lastApply := A_TickCount
-        UpdateDisplayState(), PushState()
-    }
-    if (A_TickCount - lastApply >= 100)
-        flush()
-    else if (!pending)
-        pending := true, SetTimer(flush, -100)
+    lastHwActivityTick := A_TickCount
+    SetTimer(FlushDisplayUpdate, -1)
+}
+FlushDisplayUpdate() {
+    UpdateDisplayState()
+    SetTimer(PushState, -150)
 }
 
 ; ---- show / hide ----
@@ -1060,9 +1076,9 @@ IsHostVisible(host) {
 GetFlyoutSizeKeySuffix() {
     global monitorSplitMode
     suffix := ""
-    Loop MonitorGetCount() {
-        if (monitorSplitMode.Has(A_Index) && monitorSplitMode[A_Index] == 1)
-            suffix .= "_" . A_Index
+    for e in ScreenSlots() {
+        if (monitorSplitMode.Has(e.slot) && monitorSplitMode[e.slot] == 1)
+            suffix .= "_" . e.slot
     }
     return (suffix != "") ? "_Split" . suffix : ""
 }
@@ -1070,7 +1086,7 @@ GetFlyoutSize() {
     global iniFile
     suffix := GetFlyoutSizeKeySuffix()
     w := IniRead(iniFile, "Position", "W" . suffix, IniRead(iniFile, "Position", "W", "")), h := IniRead(iniFile, "Position", "H" . suffix, IniRead(iniFile, "Position", "H", ""))
-    return {W: IsNumber(w) ? Max(340, Integer(w)) : 420, H: IsNumber(h) ? Max(380, Integer(h)) : 660}
+    return {W: IsNumber(w) ? Max(340, Integer(w)) : 420, H: IsNumber(h) ? Max(200, Integer(h)) : 560}   ; the height then follows the content
 }
 ConstrainToScreenBoundaries(X, Y, W, H) {
     targetMonitor := MonitorGetPrimary(), midX := X + (W / 2), midY := Y + (H / 2)
@@ -1090,6 +1106,9 @@ ConstrainToScreenBoundaries(X, Y, W, H) {
 }
 ShowDashboard() {
     global flyout, iniFile
+    if (ScreenScaleMismatch() && RestartForScreenScale("flyout") == false) {
+        ; could not restart: open anyway
+    }
     if (!EnsureUiReady())
         return
     sz := GetFlyoutSize()
@@ -1105,6 +1124,31 @@ ShowDashboard() {
     ShowHostAt(flyout, coords.X, coords.Y, sz.W, sz.H)
     PushState(flyout)
     SetTimer(CheckFocusLoss, 150)
+}
+; The flyout's height follows its content (the page measures it), capped at the screen's work area. A flyout sitting
+; on the taskbar keeps its bottom edge there; otherwise the top edge stays.
+FitFlyoutHeight(host, px) {
+    if !IsHostVisible(host)
+        return
+    WinGetPos(&x, &y, &w, &h, "ahk_id " . host.hwnd)
+    mon := MonitorGetPrimary(), cx := x + w // 2, cy := y + h // 2
+    Loop MonitorGetCount() {
+        try {
+            MonitorGet(A_Index, &mL, &mT, &mR, &mB)
+            if (cx >= mL && cx < mR && cy >= mT && cy < mB)
+                mon := A_Index
+        }
+    }
+    try MonitorGetWorkArea(mon, &L, &T, &R, &B)
+    catch
+        return
+    want := Max(200, Min(px, B - T - 16))
+    if (Abs(want - h) <= 2)
+        return
+    nearBottom := (y + h >= B - 48)
+    newY := nearBottom ? (y + h - want) : y
+    newY := Max(T + 8, Min(newY, B - 8 - want))
+    WinMove(x, newY, w, want, "ahk_id " . host.hwnd)
 }
 CloseDashboard() {
     global flyout
@@ -1143,6 +1187,9 @@ CheckFocusLoss() {
 }
 ShowSettingsWindow() {
     global settings, iniFile
+    if (ScreenScaleMismatch() && !IsHostVisible(settings) && RestartForScreenScale("settings") == false) {
+        ; could not restart: open anyway
+    }
     if (!EnsureUiReady())
         return
     w := IniRead(iniFile, "Position", "SettingsW", ""), h := IniRead(iniFile, "Position", "SettingsH", "")
@@ -1226,15 +1273,15 @@ OnMessage(0x0232, OnHostEnterSizeMove)      ; WM_EXITSIZEMOVE
 IdentifyConnectedMonitors() {
     global THEMES, themeName
     idWindows := []
-    Loop MonitorGetCount() {
-        MonitorGet(A_Index, &Left, &Top, &Right, &Bottom)
+    for e in ScreenSlots() {
+        MonitorGet(e.winIdx, &Left, &Top, &Right, &Bottom)
         idGui := Gui("+AlwaysOnTop -Caption +ToolWindow +Disabled -DPIScale")
-        t := ThemeForMonitor(A_Index)
+        t := ThemeForMonitor(e.winIdx)
         idGui.BackColor := t.bg
         idGui.SetFont("s90 bold c" . t.accent, "Segoe UI")
-        idGui.AddText("Center x0 y" . Round(((Bottom - Top) // 2) - 110) . " w" . (Right - Left), String(A_Index))
+        idGui.AddText("Center x0 y" . Round(((Bottom - Top) // 2) - 110) . " w" . (Right - Left), String(e.slot))
         idGui.SetFont("s26 c" . t.text, "Segoe UI")
-        idGui.AddText("Center x0 y" . Round(((Bottom - Top) // 2) + 50) . " w" . (Right - Left), MonitorName(A_Index))
+        idGui.AddText("Center x0 y" . Round(((Bottom - Top) // 2) + 50) . " w" . (Right - Left), e.name)
         idGui.Show("X" . Left . " Y" . Top . " w" . (Right - Left) . " h" . (Bottom - Top) . " NoActivate")
         WinSetTransparent(200, "ahk_id " . idGui.Hwnd)
         idWindows.Push(idGui)
@@ -1255,6 +1302,116 @@ SetupTrayMenu() {
     A_TrayMenu.Add("Exit", (*) => ExitApp())
     A_TrayMenu.Default := "Show / hide Smart Dimmer"
     A_TrayMenu.ClickCount := 1
+    OnMessage(0x404, OnTrayNotify)                   ; AutoHotkey's tray icon message
+}
+
+; ---- mouse wheel over the tray icon ----
+; Windows sends no wheel messages to tray icons. The icon does report the mouse moving over it, so the wheel is hooked
+; only from then until the mouse leaves (checked 4 times a second); everywhere else it is untouched.
+global trayWheelArmed := false, trayIconRect := ""
+OnTrayNotify(wParam, lParam, msg, hwnd) {
+    global trayWheel, trayWheelArmed, trayIconRect
+    if ((lParam & 0xFFFF) != 0x200 || trayWheel == "off")        ; WM_MOUSEMOVE
+        return
+    trayIconRect := FindTrayIconRect()
+    if !trayWheelArmed
+        ArmTrayWheel(true)
+}
+ArmTrayWheel(on) {
+    global trayWheelArmed := on
+    static up := TrayWheelTurn.Bind(1), down := TrayWheelTurn.Bind(-1)
+    HotIf(MouseOnTrayIcon)
+    try {
+        Hotkey("*WheelUp", up, on ? "On" : "Off")
+        Hotkey("*WheelDown", down, on ? "On" : "Off")
+    } catch as e {
+        trayWheelArmed := false
+        LogAction("[Tray] could not watch the mouse wheel: " . e.Message)
+    }
+    HotIf()
+    SetTimer(TrayWheelWatch, trayWheelArmed ? 250 : 0)
+}
+TrayWheelWatch() {
+    global trayWheel
+    if (trayWheel == "off" || !MouseOnTrayIcon())
+        ArmTrayWheel(false)
+}
+CursorPosPhysical(&x, &y) {
+    old := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr"), pt := Buffer(8, 0)
+    DllCall("GetCursorPos", "Ptr", pt)
+    DllCall("SetThreadDpiAwarenessContext", "Ptr", old, "Ptr")
+    x := NumGet(pt, 0, "Int"), y := NumGet(pt, 4, "Int")
+}
+; Where the icon is, in physical pixels. Asked only when the icon reports the mouse, so the cursor is on it: if Windows
+; gives no rectangle, or one elsewhere, a small area around the cursor stands in.
+FindTrayIconRect() {
+    CursorPosPhysical(&x, &y)
+    nii := Buffer(40, 0), rc := Buffer(16, 0)
+    NumPut("UInt", 40, nii), NumPut("Ptr", A_ScriptHwnd, nii, 8), NumPut("UInt", 0x404, nii, 16)      ; AutoHotkey's icon id
+    old := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")
+    hr := DllCall("shell32\Shell_NotifyIconGetRect", "Ptr", nii, "Ptr", rc, "Int")
+    DllCall("SetThreadDpiAwarenessContext", "Ptr", old, "Ptr")
+    r := {l: NumGet(rc, 0, "Int"), t: NumGet(rc, 4, "Int"), r: NumGet(rc, 8, "Int"), b: NumGet(rc, 12, "Int")}
+    if (hr >= 0 && x >= r.l && x < r.r && y >= r.t && y < r.b)
+        return r
+    return {l: x - 8, t: y - 8, r: x + 8, b: y + 8}
+}
+MouseOnTrayIcon(*) {
+    global trayIconRect
+    if !IsObject(trayIconRect)
+        return false
+    CursorPosPhysical(&x, &y)
+    return (x >= trayIconRect.l && x < trayIconRect.r && y >= trayIconRect.t && y < trayIconRect.b)
+}
+SetTrayWheel(mode, step) {
+    global trayWheel, trayWheelStep
+    if (mode == "off" || mode == "auto" || mode == "hw" || mode == "sw")
+        trayWheel := mode
+    if IsNumber(step)
+        trayWheelStep := Max(1, Min(20, Integer(step)))
+}
+; Changes the screen the tray icon is on: its own sliders when it has them, the shared ones otherwise. "auto" is the
+; backlight where Smart Dimmer controls it and software brightness where it does not.
+TrayWheelTurn(dir, *) {
+    global trayWheel, trayWheelStep, monitorSplitMode, monitorHW, monitorSW, currentHardwareBright, currentSoftwareDim
+    static turned := 0, lastTurn := 0
+    if (trayWheel == "off")
+        return
+    ; A_EventInfo is how far the wheel turned: 120 per notch, less at a time from smooth-scrolling wheels
+    if (A_TickCount - lastTurn > 500 || turned * dir < 0)
+        turned := 0
+    lastTurn := A_TickCount, turned += dir * ((IsNumber(A_EventInfo) && A_EventInfo > 0) ? Integer(A_EventInfo) : 120)
+    notches := turned // 120, turned -= notches * 120
+    if !notches
+        return
+    delta := notches * trayWheelStep
+    winIdx := OsdMonitorUnderMouse(), slot := 0
+    for e in ScreenSlots()
+        if (e.winIdx == winIdx)
+            slot := e.slot
+    isHW := (trayWheel == "auto") ? IsBacklightTarget(slot) : (trayWheel == "hw")
+    kind := isHW ? "Backlight" : "Software brightness"
+    if (monitorSplitMode.Get(slot, 0) == 1) {
+        levels := isHW ? monitorHW : monitorSW
+        old := levels.Get(slot, isHW ? currentHardwareBright : currentSoftwareDim)
+        levels[slot] := Clamp(old + delta)
+        ShowOsd(SlotName(slot) . "  ·  " . kind, levels[slot], winIdx)
+        changed := (levels[slot] != old)
+        if changed
+            SetTimer(SaveSettings, -1000)
+    } else if isHW {
+        old := currentHardwareBright
+        if (changed := (Clamp(old + delta) != old))
+            SetMasterHWStep(Clamp(old + delta), false)
+        ShowOsd(kind, currentHardwareBright, winIdx)
+    } else {
+        old := currentSoftwareDim
+        currentSoftwareDim := Clamp(old + delta)
+        changed := (currentSoftwareDim != old)
+        ShowOsd(kind, currentSoftwareDim, winIdx)
+    }
+    if changed
+        RequestDisplayUpdate()
 }
 
 ; =========================================================================
@@ -1362,8 +1519,9 @@ SetMonitorHotkey(mIdx, kind, keyStr) {
 }
 MonitorHotkeyAction(mIdx, kind, *) {
     global monitorSplitMode, monitorHW, monitorSW, hardwareStep, currentHardwareBright, currentSoftwareDim
-    if (mIdx > MonitorGetCount())
-        return
+    winIdx := SlotWinIdx(mIdx)                       ; mIdx is the screen's fixed number
+    if (!winIdx)
+        return                                       ; that screen is not connected
     if (!monitorHW.Has(mIdx))
         monitorHW[mIdx] := currentHardwareBright
     if (!monitorSW.Has(mIdx))
@@ -1374,11 +1532,11 @@ MonitorHotkeyAction(mIdx, kind, *) {
     else
         monitorSW[mIdx] := Clamp(monitorSW[mIdx] + delta)
     monitorSplitMode[mIdx] := 1        ; a per-monitor hotkey implies Independent
+    isHW := SubStr(kind, 1, 2) == "HW"
+    ShowOsd(SlotName(mIdx) . "  ·  " . (isHW ? "Backlight" : "Software brightness"),
+            isHW ? monitorHW[mIdx] : monitorSW[mIdx], winIdx)
     RequestDisplayUpdate()
-    SetTimer(SaveSettings, -300)
-    names := MonitorNamesByIndex(), isHW := SubStr(kind, 1, 2) == "HW"
-    ShowOsd((names.Has(mIdx) ? names[mIdx] : "Display " . mIdx) . "  ·  " . (isHW ? "Backlight" : "Software brightness"),
-            isHW ? monitorHW[mIdx] : monitorSW[mIdx], mIdx)
+    SetTimer(SaveSettings, -1000)
 }
 UpdateActiveHotkeys() {
     global hotkeyUpString, hotkeyDoString, hotkeySWUpString, hotkeySWDoString, monitorHotkeys, hotkeyFlipString
@@ -1403,36 +1561,51 @@ BindHotkey(keyStr, fn, active) {
         LogAction("[Hotkey] could not bind '" . keyStr . "': " . e.Message)
     }
 }
+; Each hotkey takes the new level and shows the on-screen bar first, then queues the screen update, so the bar never
+; waits for the monitor.
 ExecuteVolumeUpAction(*) {
     global currentHardwareBright, hardwareStep, maxHardwareBrightness
-    if (currentHardwareBright < maxHardwareBrightness)
-        SetMasterHWStep(Min(maxHardwareBrightness, currentHardwareBright + hardwareStep))
+    changed := currentHardwareBright < maxHardwareBrightness
+    if changed
+        SetMasterHWStep(Min(maxHardwareBrightness, currentHardwareBright + hardwareStep), false)
     ShowOsd("Backlight", currentHardwareBright)
+    if changed
+        RequestDisplayUpdate()
 }
 ExecuteVolumeDownAction(*) {
     global currentHardwareBright, hardwareStep, minHardwareBrightness
-    if (currentHardwareBright > minHardwareBrightness)
-        SetMasterHWStep(Max(minHardwareBrightness, currentHardwareBright - hardwareStep))
+    changed := currentHardwareBright > minHardwareBrightness
+    if changed
+        SetMasterHWStep(Max(minHardwareBrightness, currentHardwareBright - hardwareStep), false)
     ShowOsd("Backlight", currentHardwareBright)
+    if changed
+        RequestDisplayUpdate()
 }
-SetMasterHWStep(v) {
+SetMasterHWStep(v, apply := true) {
     global currentHardwareBright, currentSoftwareDim, linkHardwareSoftware
     old := currentHardwareBright, currentHardwareBright := v
     if (linkHardwareSoftware)
         currentSoftwareDim := Clamp(currentSoftwareDim + (v - old))
-    RequestDisplayUpdate()
+    if apply
+        RequestDisplayUpdate()
 }
 ExecuteSoftwareUpAction(*) {
     global currentSoftwareDim, hardwareStep, maxHardwareBrightness
-    if (currentSoftwareDim < maxHardwareBrightness)
-        currentSoftwareDim := Min(maxHardwareBrightness, currentSoftwareDim + hardwareStep), RequestDisplayUpdate()
+    changed := currentSoftwareDim < maxHardwareBrightness
+    if changed
+        currentSoftwareDim := Min(maxHardwareBrightness, currentSoftwareDim + hardwareStep)
     ShowOsd("Software brightness", currentSoftwareDim)
+    if changed
+        RequestDisplayUpdate()
 }
 ExecuteSoftwareDownAction(*) {
     global currentSoftwareDim, hardwareStep, minHardwareBrightness
-    if (currentSoftwareDim > minHardwareBrightness)
-        currentSoftwareDim := Max(minHardwareBrightness, currentSoftwareDim - hardwareStep), RequestDisplayUpdate()
+    changed := currentSoftwareDim > minHardwareBrightness
+    if changed
+        currentSoftwareDim := Max(minHardwareBrightness, currentSoftwareDim - hardwareStep)
     ShowOsd("Software brightness", currentSoftwareDim)
+    if changed
+        RequestDisplayUpdate()
 }
 
 ; ---- on-screen indicator ----
@@ -2070,6 +2243,120 @@ MonitorName(idx) {
 DeviceFriendlyName(dev) {
     return MonitorName(DisplayIndexForDevice(dev))
 }
+; ---- screen numbers ----
+; Settings, ticks and hotkeys refer to a screen by a fixed number that stays with the screen: the laptop's built-in
+; panel is always 1, and every other screen gets the next free number the first time it is seen (2, 3, ... on a
+; laptop; 1, 2, ... on a desktop), remembered in [Screens] by its device path. Windows' own order changes when
+; screens come and go (with the lid closed, an HDMI monitor becomes Windows' screen 1), so it is only used to reach
+; the hardware: AutoHotkey's monitor index (winIdx) for drawing and the gamma ramp, the HMONITOR for DDC/CI.
+global screenSlotsCache := "", screenSlotsTick := 0
+; Active screens keyed by GDI name (\\.\DISPLAYn): {internal, id}
+DisplayTargetsInfo() {
+    info := Map()
+    nPath := 0, nMode := 0
+    if DllCall("user32\GetDisplayConfigBufferSizes", "UInt", 2, "UInt*", &nPath, "UInt*", &nMode)
+        return info
+    paths := Buffer(nPath * 72, 0), modes := Buffer(Max(1, nMode) * 64, 0)
+    if DllCall("user32\QueryDisplayConfig", "UInt", 2, "UInt*", &nPath, "Ptr", paths, "UInt*", &nMode, "Ptr", modes, "Ptr", 0)
+        return info
+    Loop nPath {
+        p := paths.Ptr + (A_Index - 1) * 72
+        src := Buffer(84, 0)
+        NumPut("UInt", 1, "UInt", 84, "UInt", NumGet(p, 0, "UInt"), "Int", NumGet(p, 4, "Int"), "UInt", NumGet(p, 8, "UInt"), src)
+        if DllCall("user32\DisplayConfigGetDeviceInfo", "Ptr", src)
+            continue
+        gdi := StrGet(src.Ptr + 20, 32)
+        tgt := Buffer(420, 0)
+        NumPut("UInt", 2, "UInt", 420, "UInt", NumGet(p, 20, "UInt"), "Int", NumGet(p, 24, "Int"), "UInt", NumGet(p, 28, "UInt"), tgt)
+        devPath := ""
+        if !DllCall("user32\DisplayConfigGetDeviceInfo", "Ptr", tgt)
+            devPath := Trim(StrGet(tgt.Ptr + 164, 128))
+        if (devPath == "")
+            devPath := "edid:" . NumGet(tgt, 28, "UShort") . "-" . NumGet(tgt, 30, "UShort") . "-" . NumGet(tgt, 32, "UInt")
+        tech := NumGet(p, 36, "UInt")
+        info[gdi] := {internal: (tech == 0x80000000 || tech == 11) ? 1 : 0, id: devPath}      ; INTERNAL / DISPLAYPORT_EMBEDDED
+    }
+    return info
+}
+; Is this a laptop (has a built-in panel, even with the lid closed)? Asked once.
+HasBuiltInPanel(info) {
+    static known := ""
+    for gdi, d in info
+        if d.internal
+            return known := 1
+    if (known != "")
+        return known
+    known := 0
+    try {
+        for m in ComObjGet("winmgmts:{impersonationLevel=impersonate}!\\.\root\wmi").InstancesOf("WmiMonitorBrightnessMethods")
+            known := 1
+    }
+    return known
+}
+; The connected screens, sorted by number: [{slot, winIdx, internal, id, name}]
+ScreenSlots(force := false) {
+    global screenSlotsCache, screenSlotsTick, iniFile
+    if (!force && IsObject(screenSlotsCache) && A_TickCount - screenSlotsTick < 3000 && screenSlotsCache.count == MonitorGetCount())
+        return screenSlotsCache.list
+    info := DisplayTargetsInfo(), names := MonitorNamesByIndex()
+    laptop := HasBuiltInPanel(info)
+    saved := Map(), taken := Map()                     ; device id -> number; number -> device id
+    if laptop
+        taken[1] := "internal"
+    Loop 8 {
+        v := IniRead(iniFile, "Screens", "Slot" . A_Index, "")
+        if (v != "" && !(laptop && A_Index == 1))
+            saved[v] := A_Index, taken[A_Index] := v
+    }
+    list := [], inUse := Map()
+    Loop MonitorGetCount() {
+        wi := A_Index, gdi := ""
+        try gdi := MonitorGetName(wi)
+        d := info.Has(gdi) ? info[gdi] : {internal: 0, id: "gdi:" . gdi}
+        e := {winIdx: wi, internal: d.internal, id: d.internal ? "internal" : d.id, name: names.Has(wi) ? names[wi] : "Display " . wi, slot: 0}
+        if (e.internal)
+            e.slot := 1
+        else if (saved.Has(e.id) && !inUse.Has(saved[e.id]))
+            e.slot := saved[e.id]
+        if (e.slot)
+            inUse[e.slot] := 1
+        list.Push(e)
+    }
+    for e in list {                                    ; screens seen for the first time get the next free number
+        if (e.slot)
+            continue
+        n := laptop ? 2 : 1
+        while (n <= 8 && (taken.Has(n) || inUse.Has(n)))
+            n += 1
+        if (n > 8) {                                   ; all 8 numbers known: reuse one not connected now
+            n := laptop ? 2 : 1
+            while (inUse.Has(n))
+                n += 1
+        }
+        e.slot := n, inUse[n] := 1, taken[n] := e.id
+        try IniWrite(e.id, iniFile, "Screens", "Slot" . n)
+        LogAction("[Screens] " . e.name . " is screen " . n)
+    }
+    Loop list.Length {                                 ; sort by number
+        i := A_Index
+        Loop i - 1 {
+            j := i - A_Index
+            if (list[j].slot > list[j + 1].slot)
+                tmp := list[j], list[j] := list[j + 1], list[j + 1] := tmp
+        }
+    }
+    screenSlotsCache := {list: list, count: MonitorGetCount()}, screenSlotsTick := A_TickCount
+    return list
+}
+SlotEntry(slot) {
+    for e in ScreenSlots()
+        if (e.slot == slot)
+            return e
+    return ""
+}
+SlotWinIdx(slot) => ((e := SlotEntry(slot)) != "") ? e.winIdx : 0
+SlotName(slot) => ((e := SlotEntry(slot)) != "") ? e.name : "Screen " . slot
+
 ; AutoHotkey monitor index of a display device (matched by the top-left corner of its rectangle).
 DisplayIndexForDevice(dev) {
     Loop MonitorGetCount() {
@@ -2168,7 +2455,10 @@ SetPrimaryGuard(on) {
 }
 PrimaryGuardTick() {
     global primaryGuardEnabled, guardFailCount, guardBaselineOk, guardLastPower, consoleDisplayOn, PRIMARY_GUARD_THRESHOLD
+    global lastHwActivityTick
     if (!primaryGuardEnabled)
+        return
+    if (A_TickCount - lastHwActivityTick < 4000)      ; brightness is being changed: keep the monitor's link free
         return
     before := guardLastPower
     if (!consoleDisplayOn) {                       ; Windows itself switched the displays off: nothing to decide
@@ -2224,6 +2514,8 @@ OnPowerBroadcast(wParam, lParam, msg, hwnd) {
     if (NumGet(lParam, 16, "UInt") >= 4) {          ; POWERBROADCAST_SETTING.DataLength, then Data
         v := NumGet(lParam, 20, "UInt")
         consoleDisplayOn := (v == 1)
+        if (v == 1)
+            ResetBacklightCache(true)                   ; monitors may have reset their brightness: send it again
         LogAction("[Primary guard] Windows display state = " . (v == 0 ? "off" : v == 1 ? "on" : "dimmed"))
     }
     return 1
@@ -2242,13 +2534,86 @@ PrimaryDisplayState() {
 ; =========================================================================
 ; 🖥️ HARDWARE BRIGHTNESS ROUTER + GAMMA ENGINE (unchanged from v5)
 ; =========================================================================
+; Backlight writes. The monitor handles (DDC/CI) and the laptop's WMI brightness object are looked up once and kept
+; (looking them up cost ~35 ms and ~30 ms on every press); a level a screen was sent in the last 10 s is not sent
+; again. The caches are cleared when the screens change or Windows turns the displays back on.
+global physMonCache := Map(), wmiBrightnessObjs := "", hwLastSent := Map(), lastHwActivityTick := 0
+ResetBacklightCache(keepHandles := false) {
+    global physMonCache, wmiBrightnessObjs, hwLastSent
+    hwLastSent := Map()
+    if keepHandles
+        return
+    for hMon, e in physMonCache
+        try DllCall("Dxva2\DestroyPhysicalMonitors", "UInt", e.n, "Ptr", e.buf.Ptr)
+    physMonCache := Map(), wmiBrightnessObjs := ""
+}
+PhysicalMonitorsFor(hMonitor) {
+    global physMonCache
+    if physMonCache.Has(hMonitor)
+        return physMonCache[hMonitor]
+    n := 0
+    if !(DllCall("Dxva2\GetNumberOfPhysicalMonitorsFromHMONITOR", "Ptr", hMonitor, "UInt*", &n) && n > 0)
+        return ""
+    buf := Buffer(n * (A_PtrSize + 256))
+    if !DllCall("Dxva2\GetPhysicalMonitorsFromHMONITOR", "Ptr", hMonitor, "UInt", n, "Ptr", buf.Ptr)
+        return ""
+    handles := []
+    Loop n
+        handles.Push(NumGet(buf, (A_Index - 1) * (A_PtrSize + 256), "Ptr"))
+    return physMonCache[hMonitor] := {n: n, buf: buf, handles: handles}
+}
+SetDdcBrightness(hMonitor, level) {
+    global physMonCache
+    Loop 2 {                                          ; a stale handle (monitor replugged): look it up again once
+        e := PhysicalMonitorsFor(hMonitor)
+        if (e == "")
+            return false
+        ok := true
+        for h in e.handles
+            ok := DllCall("Dxva2\SetMonitorBrightness", "Ptr", h, "UInt", level) && ok
+        if ok
+            return true
+        try DllCall("Dxva2\DestroyPhysicalMonitors", "UInt", e.n, "Ptr", e.buf.Ptr)
+        physMonCache.Delete(hMonitor)
+    }
+    return false
+}
+SetLaptopBacklight(level) {
+    global wmiBrightnessObjs
+    Loop 2 {
+        try {
+            if (wmiBrightnessObjs == "") {
+                wmi := ComObjGet("winmgmts:{impersonationLevel=impersonate}!\\.\root\wmi")
+                wmiBrightnessObjs := []
+                for m in wmi.InstancesOf("WmiMonitorBrightnessMethods")
+                    wmiBrightnessObjs.Push(m)
+            }
+            for m in wmiBrightnessObjs
+                m.WmiSetBrightness(0, level)
+            return true
+        } catch Error as err {
+            wmiBrightnessObjs := ""
+            if (A_Index == 2) {
+                LogAction("--> [Laptop Engine] WMI failed: " . err.Message)
+                return false
+            }
+        }
+    }
+}
+; true if `level` still has to be sent to `key` (not sent in the last 10 s)
+BacklightNeedsSend(key, level) {
+    global hwLastSent
+    return !(hwLastSent.Has(key) && hwLastSent[key].level == level && A_TickCount - hwLastSent[key].tick < 10000)
+}
+NoteBacklightSent(key, level) {
+    global hwLastSent, lastHwActivityTick
+    hwLastSent[key] := {level: level, tick: A_TickCount}, lastHwActivityTick := A_TickCount
+}
 NativeSetMonitorBrightness(targetBrightness, profileTargets, excludeIdx := "", exactTargets := false) {
     global linkAllDisplays
     cleanTargets := StrReplace(profileTargets, " ")
     targetArray := StrSplit(cleanTargets, ",")
     excludeArray := (excludeIdx != "") ? StrSplit(StrReplace(excludeIdx, " "), ",") : []
-    monitorCount := MonitorGetCount()
-    LogAction("[Display Router] Updating targets: [" . cleanTargets . "] at level: " . targetBrightness . "%" . (excludeIdx != "" ? " (excluding: " . excludeIdx . ")" : "") . (exactTargets ? " (exact)" : ""))
     isExcluded(idx) {
         for exId in excludeArray {
             if (Trim(exId) == String(idx))
@@ -2256,57 +2621,40 @@ NativeSetMonitorBrightness(targetBrightness, profileTargets, excludeIdx := "", e
         }
         return false
     }
-    forceLaptop := (linkAllDisplays == 1) && !exactTargets && !isExcluded(1)
-    if (!forceLaptop) {
-        for targetID in targetArray {
-            if (Trim(targetID) == "1" && !isExcluded(1)) {
-                forceLaptop := true
-                break
-            }
-        }
-    }
-    if (forceLaptop) {
-        try {
-            wmi := ComObjGet("winmgmts:{impersonationLevel=impersonate}!\\.\root\wmi")
-            for monitor in wmi.InstancesOf("WmiMonitorBrightnessMethods")
-                monitor.WmiSetBrightness(0, targetBrightness)
-            LogAction("--> [Laptop Engine] WMI backlight set")
-        } catch Error as err {
-            LogAction("--> [Laptop Engine] WMI failed: " . err.Message)
-        }
-    }
-    Loop monitorCount {
-        currentIdx := A_Index
-        if (currentIdx == 1 || isExcluded(currentIdx))
+    sent := "", t0 := A_TickCount
+    for e in ScreenSlots() {
+        if isExcluded(e.slot)
             continue
-        isMatched := false
-        for targetID in targetArray {
-            cleanID := Trim(targetID)
-            if (cleanID != "" && IsNumber(cleanID) && Integer(cleanID) == currentIdx) {
-                isMatched := true
-                break
+        isMatched := (linkAllDisplays == 1) && !exactTargets
+        if (!isMatched) {
+            for targetID in targetArray {
+                cleanID := Trim(targetID)
+                if (cleanID != "" && IsNumber(cleanID) && Integer(cleanID) == e.slot) {
+                    isMatched := true
+                    break
+                }
             }
         }
         if (!isMatched)
             continue
-        MonitorGet(currentIdx, &Left, &Top, &Right, &Bottom)
-        midX := Left + (Right - Left) // 2, midY := Top + (Bottom - Top) // 2
-        hMonitor := DllCall("User32\MonitorFromPoint", "Int64", (midX & 0xFFFFFFFF) | (midY << 32), "UInt", 2, "Ptr")
-        NumMonitors := 0
-        if DllCall("Dxva2\GetNumberOfPhysicalMonitorsFromHMONITOR", "Ptr", hMonitor, "UInt*", &NumMonitors) && NumMonitors > 0 {
-            PhysicalMonitors := Buffer(NumMonitors * (A_PtrSize + 256))
-            if DllCall("Dxva2\GetPhysicalMonitorsFromHMONITOR", "Ptr", hMonitor, "UInt", NumMonitors, "Ptr", PhysicalMonitors.Ptr) {
-                Loop NumMonitors {
-                    hPhys := NumGet(PhysicalMonitors, (A_Index - 1) * (A_PtrSize + 256), "Ptr")
-                    DllCall("Dxva2\SetMonitorBrightness", "Ptr", hPhys, "UInt", targetBrightness)
-                }
-                DllCall("Dxva2\DestroyPhysicalMonitors", "UInt", NumMonitors, "Ptr", PhysicalMonitors.Ptr)
-                LogAction("--> [External Engine] DDC/CI brightness sent to monitor #" . currentIdx)
-            }
-        } else {
-            LogAction("--> [External Engine] DDC/CI failed for monitor #" . currentIdx)
+        if (e.internal) {                                       ; the laptop's own panel: WMI
+            if !BacklightNeedsSend("wmi", targetBrightness)
+                continue
+            if SetLaptopBacklight(targetBrightness)
+                NoteBacklightSent("wmi", targetBrightness), sent .= " " . e.name
+            continue
         }
+        hMonitor := GetHMonitorFromIndex(e.winIdx)              ; any other screen: DDC/CI
+        key := "ddc:" . hMonitor
+        if !BacklightNeedsSend(key, targetBrightness)
+            continue
+        if SetDdcBrightness(hMonitor, targetBrightness)
+            NoteBacklightSent(key, targetBrightness), sent .= " " . e.name . " (screen " . e.slot . ")"
+        else
+            LogAction("--> [External Engine] DDC/CI failed for " . e.name . " (screen " . e.slot . ")")
     }
+    if (sent != "")
+        LogAction("[Display Router] backlight " . targetBrightness . "% sent to" . sent . " in " . (A_TickCount - t0) . " ms")
 }
 MapRange(value, fromMin, fromMax, toMin, toMax) {
     global dimmingCurve, exponentialFactor, invertCurve
@@ -2325,6 +2673,7 @@ GetHMonitorFromIndex(mIdx) {
 ; brightness scales all three channels; rMul/gMul/bMul tint them (warmth). Windows may refuse a ramp that strays
 ; too far from the identity on some drivers; the tint is then softened step by step until a ramp is accepted.
 SetMonitorGammaRamp(mIdx, brightness, rMul := 1.0, gMul := 1.0, bMul := 1.0) {
+    global gammaSent
     static warnedSoften := Map()
     hMonitor := GetHMonitorFromIndex(mIdx)
     monInfo := Buffer(104, 0)
@@ -2354,11 +2703,35 @@ SetMonitorGammaRamp(mIdx, brightness, rMul := 1.0, gMul := 1.0, bMul := 1.0) {
         }
     }
     DllCall("Gdi32\DeleteDC", "Ptr", hDC)
+    if result
+        gammaSent[mIdx] := GammaSamples(ramp)
+    else if gammaSent.Has(mIdx)
+        gammaSent.Delete(mIdx)
     return result ? true : false
+}
+; Six points of a ramp (middle and top of each channel): enough to tell one ramp from another.
+GammaSamples(ramp) {
+    v := []
+    for i in [128, 255, 384, 511, 640, 767]
+        v.Push(NumGet(ramp, i * 2, "UShort"))
+    return v
+}
+; The same six points of what the screen shows now, "" when Windows does not say (locked, display off).
+GammaRampShown(mIdx) {
+    try name := MonitorGetName(mIdx)
+    catch
+        return ""
+    hDC := DllCall("Gdi32\CreateDCW", "Str", name, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr")
+    if !hDC
+        return ""
+    ramp := Buffer(1536, 0)
+    ok := DllCall("Gdi32\GetDeviceGammaRamp", "Ptr", hDC, "Ptr", ramp)
+    DllCall("Gdi32\DeleteDC", "Ptr", hDC)
+    return ok ? GammaSamples(ramp) : ""
 }
 ResetAllGammaRamps(*) {
     global gammaNow, gammaAnim
-    SetTimer(GammaAnimTick, 0)
+    SetTimer(GammaAnimTick, 0), SetTimer(IdleFadeTick, 0)
     gammaAnim := Map(), gammaNow := Map()
     Loop MonitorGetCount()
         SetMonitorGammaRamp(A_Index, 1.0)
@@ -2402,21 +2775,20 @@ WindowsNightLightOn() {
     return cached
 }
 
-; ---- smooth gamma transitions ----
-; gammaNow holds what each screen shows ([level, r, g, b]); a change bigger than GAMMA_SMOOTH_MIN fades over
-; GAMMA_ANIM_STEPS ticks of 25 ms (ease-out) when smoothTransitions is on. Small steps (hotkey repeats, slider
-; drags) are applied at once so they stay responsive.
-global gammaNow := Map(), gammaAnim := Map()
+; ---- warmth fades ----
+; gammaNow holds what each screen shows ([level, r, g, b]). A warmth change bigger than GAMMA_SMOOTH_MIN fades over
+; GAMMA_ANIM_STEPS ticks of 25 ms (ease-out) so the tint never snaps; software brightness always applies at once.
+global gammaNow := Map(), gammaAnim := Map(), gammaSent := Map()   ; gammaSent: GammaSamples of the last ramp Windows accepted
 global GAMMA_ANIM_STEPS := 8, GAMMA_SMOOTH_MIN := 0.04
 ApplyGammaSmooth(mIdx, level, mul) {
-    global gammaNow, gammaAnim, smoothTransitions, GAMMA_SMOOTH_MIN
+    global gammaNow, gammaAnim, GAMMA_SMOOTH_MIN
     target := [level, mul[1], mul[2], mul[3]]
     if (gammaNow.Has(mIdx)) {
-        cur := gammaNow[mIdx], diff := 0
-        Loop 4
-            diff := Max(diff, Abs(cur[A_Index] - target[A_Index]))
+        cur := gammaNow[mIdx], tintDiff := 0
+        Loop 3                                          ; the colour channels only: brightness never fades
+            tintDiff := Max(tintDiff, Abs(cur[A_Index + 1] - target[A_Index + 1]))
         ; (an unchanged value is still written: Windows resets ramps after sleep or a display change)
-        if (smoothTransitions && diff > GAMMA_SMOOTH_MIN) {
+        if (tintDiff > GAMMA_SMOOTH_MIN) {
             gammaAnim[mIdx] := {from: cur.Clone(), to: target, step: 0}
             SetTimer(GammaAnimTick, 25)
             return
@@ -2425,7 +2797,7 @@ ApplyGammaSmooth(mIdx, level, mul) {
     if (gammaAnim.Has(mIdx))
         gammaAnim.Delete(mIdx)
     gammaNow[mIdx] := target
-    SetMonitorGammaRamp(mIdx, target[1], target[2], target[3], target[4])
+    WriteGamma(mIdx, target)
 }
 GammaAnimTick() {
     global gammaNow, gammaAnim, GAMMA_ANIM_STEPS
@@ -2440,43 +2812,207 @@ GammaAnimTick() {
             v := an.to, done.Push(mIdx)
         gammaNow[mIdx] := v
         if (mIdx <= MonitorGetCount())
-            SetMonitorGammaRamp(mIdx, v[1], v[2], v[3], v[4])
+            WriteGamma(mIdx, v)
     }
     for mIdx in done
         gammaAnim.Delete(mIdx)
     if (gammaAnim.Count == 0)
         SetTimer(GammaAnimTick, 0)
 }
+
+; ---- dimming while nobody is there ----
+; After idleDimMinutes without keyboard or mouse input every screen fades to idleDimLevel % of its current picture, and
+; back as soon as there is input. It is a factor on top of what is written to the screens (WriteGamma): the levels in
+; gammaNow, the sliders and the settings never change, and the schedules keep working underneath. Only the software
+; path is used, because it is instant; a backlight takes up to a second per monitor. It never goes below the darkest
+; allowed level.
+global idleMul := 1.0, idleDimmed := false, idleFade := ""
+IdleLevel(level) {
+    global idleMul, maxSoftwareDarkness
+    if (idleMul >= 1.0)
+        return level
+    return Max(Min(level, Max(0.05, 1.0 - maxSoftwareDarkness / 255)), level * idleMul)
+}
+WriteGamma(mIdx, v) => SetMonitorGammaRamp(mIdx, IdleLevel(v[1]), v[2], v[3], v[4])
+SetIdleOptions(on, minutes, level) {
+    global idleDimEnabled, idleDimMinutes, idleDimLevel
+    if IsNumber(on)
+        idleDimEnabled := Integer(on) ? 1 : 0
+    if IsNumber(minutes)
+        idleDimMinutes := Max(1, Min(60, Integer(minutes)))
+    if IsNumber(level)
+        idleDimLevel := Max(5, Min(90, Integer(level)))
+}
+SyncIdleDim() {
+    global idleDimEnabled, idleDimmed
+    SetTimer(IdleTick, idleDimEnabled ? -1000 : 0)
+    if (!idleDimEnabled && idleDimmed)
+        idleDimmed := false, FadeIdle(1.0, 250)
+}
+; Why the screens must stay bright although there is no input, "" when they need not.
+DisplayInUse() {
+    flags := 0, state := 0
+    DllCall("powrprof\CallNtPowerInformation", "Int", 16, "Ptr", 0, "UInt", 0, "UInt*", &flags, "UInt", 4, "UInt")   ; SystemExecutionState
+    if (flags & 2)                                      ; ES_DISPLAY_REQUIRED: set by video players, browsers playing video, calls
+        return "a program is keeping the display on"
+    DllCall("shell32\SHQueryUserNotificationState", "Int*", &state)
+    return (state >= 2 && state <= 4) ? "a program is in full screen" : ""
+}
+; Runs once per idleDimMinutes at most while the PC is in use (it sleeps for the time that is left), 10 times a second
+; while the screens are dimmed so they come back at once.
+IdleTick() {
+    global idleDimEnabled, idleDimMinutes, idleDimLevel, idleDimmed
+    static lastIdle := 0, checkedAt := 0
+    if !idleDimEnabled
+        return
+    idle := A_TimeIdle
+    if idleDimmed {
+        why := (idle < lastIdle) ? "input" : ""
+        if (why == "" && A_TickCount - checkedAt > 2000)
+            checkedAt := A_TickCount, why := DisplayInUse()
+        lastIdle := idle
+        if (why == "") {
+            SetTimer(IdleTick, -100)
+            return
+        }
+        idleDimmed := false, FadeIdle(1.0, 250)
+        LogAction("[Idle] brightness restored: " . why)
+        SetTimer(IdleTick, -1000)
+        return
+    }
+    left := idleDimMinutes * 60000 - idle
+    if (left > 0) {
+        SetTimer(IdleTick, -Max(1000, left))
+        return
+    }
+    if (DisplayInUse() != "") {
+        SetTimer(IdleTick, -15000)
+        return
+    }
+    idleDimmed := true, lastIdle := idle, checkedAt := A_TickCount
+    LogAction("[Idle] no input for " . idleDimMinutes . " min: dimming the screens to " . idleDimLevel . "%")
+    FadeIdle(idleDimLevel / 100, 2000)
+    SetTimer(IdleTick, -100)
+}
+FadeIdle(to, ms) {
+    global idleMul, idleFade
+    idleFade := {from: idleMul, to: to, start: A_TickCount, ms: ms}
+    SetTimer(IdleFadeTick, 40)
+}
+IdleFadeTick() {
+    global idleMul, idleFade, gammaNow
+    t := Min(1.0, (A_TickCount - idleFade.start) / idleFade.ms)
+    idleMul := (t >= 1.0) ? idleFade.to : idleFade.from + (idleFade.to - idleFade.from) * t
+    if (t >= 1.0)
+        SetTimer(IdleFadeTick, 0)
+    for mIdx, v in gammaNow
+        if (mIdx <= MonitorGetCount())
+            WriteGamma(mIdx, v)
+}
+; The Preview button: shows the idle level for a moment.
+PreviewIdleDim() {
+    global idleDimLevel, idleDimmed
+    if idleDimmed
+        return
+    FadeIdle(idleDimLevel / 100, 600)
+    SetTimer(EndIdlePreview, -2400)
+}
+EndIdlePreview() {
+    global idleDimmed
+    if !idleDimmed
+        FadeIdle(1.0, 250)
+}
+
+; ---- keeping the dimming on the screen ----
+; A screen has one gamma ramp and anything may replace it: a colour-calibration tool that runs at logon, the graphics
+; driver, Windows after a display mode change, a game. Nothing announces it, so a dimmed or warmed screen is read back
+; every GAMMA_WATCH_MS and its ramp is written again when it is gone (or was refused, which happens early at logon).
+; A program that keeps replacing it is not fought: after GAMMA_WATCH_BURST restores within a minute the watch pauses,
+; each time for longer. A screen with nothing applied (100 %, no warmth) is left alone.
+global GAMMA_WATCH_MS := 2000, GAMMA_WATCH_BURST := 5, GAMMA_WATCH_TOLERANCE := 700
+global gammaWatchDeaf := Map()                  ; screens whose driver does not report the ramp that was written
+SameGamma(a, b) {
+    global GAMMA_WATCH_TOLERANCE
+    Loop 6
+        if (Abs(a[A_Index] - b[A_Index]) > GAMMA_WATCH_TOLERANCE)
+            return false
+    return true
+}
+GammaWatchTick() {
+    global gammaNow, gammaAnim, gammaSent, gammaWatchDeaf, GAMMA_WATCH_BURST
+    static restores := [], lastRestore := 0, pauseUntil := 0, pauseMs := 60000
+    if (gammaAnim.Count || A_TickCount < pauseUntil)
+        return
+    Loop MonitorGetCount() {
+        mIdx := A_Index
+        if (!gammaNow.Has(mIdx) || gammaWatchDeaf.Get(mIdx, 0) >= 3)
+            continue
+        v := gammaNow[mIdx]
+        if (IdleLevel(v[1]) >= 1.0 && v[2] >= 1.0 && v[3] >= 1.0 && v[4] >= 1.0)
+            continue
+        shown := GammaRampShown(mIdx)
+        if (shown == "" || (gammaSent.Has(mIdx) && SameGamma(shown, gammaSent[mIdx])))
+            continue
+        why := gammaSent.Has(mIdx) ? "another program or the display driver had replaced it" : "Windows had not accepted it"
+        if !WriteGamma(mIdx, v)
+            continue                                    ; still refused: the next tick tries again
+        shown := GammaRampShown(mIdx)
+        if (shown != "" && !SameGamma(shown, gammaSent[mIdx])) {
+            gammaWatchDeaf[mIdx] := gammaWatchDeaf.Get(mIdx, 0) + 1
+            if (gammaWatchDeaf[mIdx] == 3)
+                LogAction("[Gamma watch] screen " . mIdx . " does not report the ramp it is given; not watching it")
+            continue
+        }
+        gammaWatchDeaf[mIdx] := 0
+        LogAction("[Gamma watch] dimming restored on Windows screen " . mIdx . ": " . why)
+        if (A_TickCount - lastRestore > 1200000)
+            pauseMs := 60000                            ; quiet for 20 minutes: forget earlier fights
+        lastRestore := A_TickCount, restores.Push(A_TickCount)
+        while (restores.Length && A_TickCount - restores[1] > 60000)
+            restores.RemoveAt(1)
+        if (restores.Length >= GAMMA_WATCH_BURST) {
+            LogAction("[Gamma watch] another program keeps replacing the ramp; pausing for " . (pauseMs // 1000) . " s")
+            restores := [], pauseUntil := A_TickCount + pauseMs, pauseMs := Min(600000, pauseMs * 2)
+            return
+        }
+    }
+}
 ; gammaOnly: only the colour/gamma side changed (warmth, the Software or Warmth tick), so the backlight writes
 ; (DDC/CI takes up to a second per monitor and blocks the app meanwhile) are skipped.
-UpdateDisplayState(gammaOnly := false) {
-    global currentHardwareBright, currentSoftwareDim, externalMonitorNum, iniFile
-    global minHardwareBrightness, maxHardwareBrightness, maxSoftwareDarkness, dimStates, warmStates
-    global monitorSplitMode, monitorHW, monitorSW, warmth
+SaveLastLevels() {
+    global currentHardwareBright, currentSoftwareDim, warmth, iniFile
     try {
         IniWrite(currentHardwareBright, iniFile, "Settings", "LastHardwareBright")
         IniWrite(currentSoftwareDim, iniFile, "Settings", "LastSoftwareDim")
         IniWrite(warmth, iniFile, "Settings", "Warmth")
     }
+}
+UpdateDisplayState(gammaOnly := false) {
+    global currentHardwareBright, currentSoftwareDim, externalMonitorNum, iniFile
+    global minHardwareBrightness, maxHardwareBrightness, maxSoftwareDarkness, dimStates, warmStates
+    global monitorSplitMode, monitorHW, monitorSW, warmth
+    SetTimer(SaveLastLevels, -1500)                 ; the settings file is written once the changes settle (~30 ms per write)
     warmMul := WarmthMultipliers(warmth)
-    monitorCount := MonitorGetCount()
+    screens := ScreenSlots()
     splitExclusions := ""
-    Loop monitorCount {
-        if (monitorSplitMode.Has(A_Index) && monitorSplitMode[A_Index] == 1)
-            splitExclusions .= (splitExclusions = "" ? "" : ",") . A_Index
+    for e in screens {
+        if (monitorSplitMode.Has(e.slot) && monitorSplitMode[e.slot] == 1)
+            splitExclusions .= (splitExclusions = "" ? "" : ",") . e.slot
     }
     if (!gammaOnly)
         NativeSetMonitorBrightness(currentHardwareBright, externalMonitorNum, splitExclusions)
     minGammaFloor := Max(0.05, 1.0 - (maxSoftwareDarkness / 255))
-    Loop monitorCount {
-        mIdx := A_Index
+    for e in screens {
+        mIdx := e.slot
         isSplit := (monitorSplitMode.Has(mIdx) && monitorSplitMode[mIdx] == 1)
         swValue := isSplit ? (monitorSW.Has(mIdx) ? monitorSW[mIdx] : currentSoftwareDim) : currentSoftwareDim
-        calculatedGamma := Max(minGammaFloor, MapRange(swValue, minHardwareBrightness, maxHardwareBrightness, 0.0, 1.0))
+        ; the whole slider is spread between the darkest allowed level (0 %) and normal (100 %): clamping 0..1 at the
+        ; floor instead left the bottom of the slider doing nothing (all of it below the floor gave the same picture)
+        calculatedGamma := MapRange(swValue, minHardwareBrightness, maxHardwareBrightness, minGammaFloor, 1.0)
         isDimEnabled := !dimStates.Has(mIdx) || dimStates[mIdx] == 1
         ; brightness and warmth share the gamma ramp but have separate ticks: a screen can be warmed without
         ; being dimmed (level 1.0 with the tint) and dimmed without being warmed
-        ApplyGammaSmooth(mIdx, (calculatedGamma < 1.0 && isDimEnabled) ? calculatedGamma : 1.0, IsWarmTarget(mIdx) ? warmMul : [1.0, 1.0, 1.0])
+        ApplyGammaSmooth(e.winIdx, (calculatedGamma < 1.0 && isDimEnabled) ? calculatedGamma : 1.0, IsWarmTarget(mIdx) ? warmMul : [1.0, 1.0, 1.0])
         ; a screen's Backlight tick gates its own slider too: unticked means "leave this screen's backlight alone"
         if (!gammaOnly && isSplit && IsBacklightTarget(mIdx))
             NativeSetMonitorBrightness(monitorHW.Has(mIdx) ? monitorHW[mIdx] : currentHardwareBright, String(mIdx), "", true)
@@ -2484,13 +3020,78 @@ UpdateDisplayState(gammaOnly := false) {
     LogAction("[Gamma Router] Master software brightness=" . currentSoftwareDim . (warmth ? ", warmth " . warmth . "% (" . WarmthToKelvin(warmth) . " K)" : ""))
 }
 OnDisplayChange(wParam, lParam, msg, hwnd) {
-    global lastKnownMonitorCount
+    global lastKnownMonitorCount, gammaWatchDeaf
     newCount := MonitorGetCount()
     if (newCount != lastKnownMonitorCount) {
         LogAction("[Display] Monitor count changed from " . lastKnownMonitorCount . " to " . newCount)
         lastKnownMonitorCount := newCount
+        ScreenSlots(true)
         UpdateDisplayState(), PushState()
     }
+    ResetBacklightCache()                                     ; monitor handles may have changed
+    ScreenSlots(true)
+    gammaWatchDeaf := Map()
+    SetTimer(ReapplyGamma, -1200)                             ; a mode change resets the ramps, and Windows' screen order may differ
+    SetTimer(CheckScreenScale, -4000)                         ; once the new layout has settled
+}
+ReapplyGamma() => UpdateDisplayState(true)
+
+; ---- screen scale changes ----
+; Smart Dimmer (like every system-DPI-aware program) keeps the scale the main screen had when it started. If the
+; main screen later has a different scale (say the 125 % laptop panel was the only screen at logon and now only a
+; 100 % monitor is connected), Windows resizes the windows by bitmap scaling and the WebView2 page is not drawn at
+; all: the window opens as an empty dark box. Only a new process picks up the new scale, so Smart Dimmer restarts
+; itself: at once when no window is open, otherwise as soon as they are closed, and before opening a window.
+global scaleRestarting := false, processStartTick := A_TickCount
+PrimaryMonitorDpi() {
+    dpi := 0, dpiY := 0
+    old := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")     ; the real value, not the virtualised one
+    try {
+        hMon := DllCall("MonitorFromPoint", "Int64", 0, "UInt", 1, "Ptr")  ; the main screen holds (0, 0)
+        DllCall("shcore\GetDpiForMonitor", "Ptr", hMon, "Int", 0, "UInt*", &dpi, "UInt*", &dpiY)
+    }
+    DllCall("SetThreadDpiAwarenessContext", "Ptr", old, "Ptr")
+    return dpi
+}
+ScreenScaleMismatch() {
+    d := PrimaryMonitorDpi()
+    return (d && d != A_ScreenDPI)
+}
+CheckScreenScale() {
+    global flyout, settings
+    if !ScreenScaleMismatch()
+        return
+    if (IsHostVisible(flyout) || IsHostVisible(settings)) {
+        SetTimer(CheckScreenScale, -30000)                    ; a window is open: wait until it is closed
+        return
+    }
+    RestartForScreenScale()
+}
+; Starts a fresh copy (which picks up the new scale) and exits; the screens keep their brightness and colour, the new
+; copy applies the same settings. openView = "flyout" | "settings" opens that window in the new copy.
+RestartForScreenScale(openView := "") {
+    global scaleRestarting, processStartTick
+    started := false
+    for a in A_Args
+        if (a = "/restart")
+            started := true
+    if (started && A_TickCount - processStartTick < 120000) {
+        LogAction("[UI] the main screen's scale (" . PrimaryMonitorDpi() . " dpi) still differs from Smart Dimmer's (" . A_ScreenDPI . " dpi) after a restart; not restarting again")
+        return false
+    }
+    LogAction("[UI] the main screen is now at " . PrimaryMonitorDpi() . " dpi but Smart Dimmer started at " . A_ScreenDPI . " dpi: restarting so its windows are drawn")
+    args := "/restart" . (openView != "" ? " /open=" . openView : "")
+    try {
+        if A_IsCompiled
+            Run('"' . A_ScriptFullPath . '" ' . args, A_ScriptDir)
+        else
+            Run('"' . A_AhkPath . '" "' . A_ScriptFullPath . '" ' . args, A_ScriptDir)
+    } catch as e {
+        LogAction("[UI] restart failed: " . e.Message)
+        return false
+    }
+    scaleRestarting := true                                  ; keep the screens' gamma as it is (no flash to normal)
+    ExitApp
 }
 
 ; =========================================================================
@@ -2531,12 +3132,34 @@ ParseHHMM(s, &mins) {
     }
     return false
 }
+; A row's time is "HH:mm", or "sunrise" / "sunset" with an optional offset in minutes ("sunset-30", "sunrise+45").
+; Sun times are worked out for today at the chosen place, so those rows move with the seasons.
+IsSunTime(s, &name := "", &offset := 0) {
+    if !RegExMatch(Trim(s), "i)^(sunrise|sunset)\s*(?:([+-])\s*(\d{1,3}))?$", &m)
+        return false
+    name := StrLower(m[1]), offset := (m[3] != "") ? Integer(m[2] . m[3]) : 0
+    return true
+}
+ScheduleTime(s, &mins, &label := "") {
+    if ParseHHMM(s, &mins) {
+        label := Trim(s)
+        return true
+    }
+    if !IsSunTime(s, &name, &offset)
+        return false
+    sun := SunTimesToday()
+    if (!IsObject(sun) || !ParseHHMM(name == "sunrise" ? sun.rise : sun.set, &base))
+        return false                                    ; no place chosen, or the sun does not rise or set today
+    mins := Mod(base + offset + 1440, 1440)
+    label := Format("{:02}:{:02}", mins // 60, Mod(mins, 60)) . " (" . (offset ? Abs(offset) . " min " . (offset < 0 ? "before " : "after ") : "") . name . ")"
+    return true
+}
 ActiveScheduleEntries() {
     global schedRows
     list := []
     for i, r in schedRows
-        if (r.on && ParseHHMM(r.time, &mins))
-            list.Push({idx: i, mins: mins, time: r.time, hw: r.hw, sw: r.sw})
+        if (r.on && ScheduleTime(r.time, &mins, &label))
+            list.Push({idx: i, mins: mins, time: label, hw: r.hw, sw: r.sw})
     Loop list.Length {
         i := A_Index
         Loop i - 1 {
@@ -2597,9 +3220,9 @@ ScheduleTick() {
         schedLastApplied := key
         currentHardwareBright := st.hw, currentSoftwareDim := st.sw
         if (schedIncludeIndependent) {
-            Loop MonitorGetCount()
-                if (monitorSplitMode.Has(A_Index) && monitorSplitMode[A_Index] == 1)
-                    monitorHW[A_Index] := st.hw, monitorSW[A_Index] := st.sw
+            for e in ScreenSlots()
+                if (monitorSplitMode.Has(e.slot) && monitorSplitMode[e.slot] == 1)
+                    monitorHW[e.slot] := st.hw, monitorSW[e.slot] := st.sw
         }
         UpdateDisplayState()
         SetTimer(SaveSettings, -500)
@@ -2618,14 +3241,18 @@ NoteManualAdjust() {
 ScheduleStatusLines() {
     global schedEnabled, schedPausedIdx, schedRows
     st := ScheduleStateAt(NowMins())
-    bad := ""
+    bad := "", noSun := ""
     for i, r in schedRows
-        if (r.on && !ParseHHMM(r.time, &tmp))
-            bad .= (bad != "" ? ", " : "") . "row " . i
+        if (r.on && !ScheduleTime(r.time, &tmp)) {
+            if IsSunTime(r.time)
+                noSun .= (noSun != "" ? ", " : "") . "row " . i
+            else
+                bad .= (bad != "" ? ", " : "") . "row " . i
+        }
     if (!schedEnabled)
         l1 := "Off"
     else if (st == "")
-        l1 := "No enabled entry has a valid time (use HH:mm)."
+        l1 := "No enabled entry has a time that can be used."
     else
         l1 := "Since " . st.time . ": backlight " . st.hw . "%, software " . st.sw . "%. Next change at " . st.nextTime . "."
     l2 := ""
@@ -2633,6 +3260,8 @@ ScheduleStatusLines() {
         l2 := "Paused after a manual change until the " . st.nextTime . " entry."
     if (bad != "")
         l2 .= (l2 != "" ? "  " : "") . "Invalid time in " . bad . " (use HH:mm)."
+    if (noSun != "")
+        l2 .= (l2 != "" ? "  " : "") . "Skipping " . noSun . ": " . (HasPlace() ? "the sun does not rise or set today." : "choose your place below for sunrise and sunset.")
     return [l1, l2]
 }
 HandleScheduleCommand(a, b, c, d, e) {
@@ -2947,9 +3576,9 @@ SunTimesToday() {
         e := SunPosition(Float(locLat), Float(locLon), start + m * 60).elev
         if (prev != "") {
             if (prev < -0.833 && e >= -0.833 && riseAt == "")
-                riseAt := Format("{:02}:{:02}", (m - 5) // 60, Mod(m - 5, 60))
+                x := Min(1439, m - 5 + Round(5 * (-0.833 - prev) / (e - prev))), riseAt := Format("{:02}:{:02}", x // 60, Mod(x, 60))
             if (prev >= -0.833 && e < -0.833 && setAt == "")
-                setAt := Format("{:02}:{:02}", (m - 5) // 60, Mod(m - 5, 60))
+                x := Min(1439, m - 5 + Round(5 * (-0.833 - prev) / (e - prev))), setAt := Format("{:02}:{:02}", x // 60, Mod(x, 60))
         }
         prev := e
     }
@@ -3185,7 +3814,7 @@ HttpGetAsync(url, cb) {
     try {
         req := ComObject("WinHttp.WinHttpRequest.5.1")
         req.Open("GET", url, true)
-        req.SetRequestHeader("User-Agent", "SmartDimmer/1.1 (+https://github.com/Xyberg-001/SmartDimmer)")
+        req.SetRequestHeader("User-Agent", "SmartDimmer/1.2 (+https://github.com/Xyberg-001/SmartDimmer)")
         req.Send()
     } catch as e {
         cb(0, e.Message)
@@ -3233,28 +3862,162 @@ JsonUnescape(s) {
     }
     return out . SubStr(s, i)
 }
+; ---- current weather: the most accurate source that answers for the place ----
+; 1. the nearest airport's weather report (METAR, NOAA Aviation Weather Center): measured, not modelled, used when a
+;    station within 50 km reported in the last 3 hours;
+; 2. MET Norway's locationforecast for the current hour (global, ECMWF-based outside the Nordics);
+; 3. Open-Meteo's current conditions.
+; Every source is turned into a WMO weather code so the kinds, icons and texts stay the same; the text can be more
+; precise than the code (mist, haze, sleet).
 FetchWeather() {
     global locLat, locLon, weatherFetchTick
     if !HasPlace()
         return
     weatherFetchTick := A_TickCount
+    lat := Float(locLat), lon := Float(locLon)
+    dLon := Min(2.0, 0.5 / Max(0.2, Cos(lat * 0.017453292519943)))
+    HttpGetAsync("https://aviationweather.gov/api/data/metar?format=json&bbox=" . Round(lat - 0.5, 3) . "," . Round(lon - dLon, 3)
+        . "," . Round(lat + 0.5, 3) . "," . Round(lon + dLon, 3), OnMetarReply)
+}
+FetchWeatherMetNo() {
+    global locLat, locLon
+    HttpGetAsync("https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=" . Round(Float(locLat), 4) . "&lon=" . Round(Float(locLon), 4), OnMetNoReply)
+}
+FetchWeatherOpenMeteo() {
+    global locLat, locLon
     HttpGetAsync("https://api.open-meteo.com/v1/forecast?latitude=" . locLat . "&longitude=" . locLon
         . "&current=weather_code,temperature_2m,is_day&timezone=auto", OnWeatherReply)
 }
-OnWeatherReply(status, body) {
+SetWeatherNow(code, text, temp, source, at := "") {
     global weatherNow
+    weatherNow.code := code, weatherNow.kind := WeatherKind(code), weatherNow.text := (text != "") ? text : WeatherText(code)
+    weatherNow.temp := temp, weatherNow.source := source, weatherNow.at := (at != "") ? at : FormatTime(, "HH:mm")
+    weatherNow.tick := A_TickCount, weatherNow.error := ""
+    LogAction("[Weather] " . weatherNow.text . " (code " . code . ", " . weatherNow.kind . "), " . temp . " C, from " . source)
+    EnvTick()
+    PushState()
+}
+WeatherFailed(msg) {
+    global weatherNow
+    weatherNow.error := msg
+    LogAction("[Weather] update failed: " . msg)
+    PushState()
+}
+DistanceKm(lat1, lon1, lat2, lon2) {
+    r := 0.017453292519943
+    a := Sin((lat2 - lat1) * r / 2) ** 2 + Cos(lat1 * r) * Cos(lat2 * r) * Sin((lon2 - lon1) * r / 2) ** 2
+    return 12742 * ASin(Min(1, Sqrt(a)))
+}
+OnMetarReply(status, body) {
+    global locLat, locLon
+    best := "", bestKm := 50.0
+    if (status == 200) {
+        nowEpoch := DateDiff(A_NowUTC, "19700101000000", "Seconds")
+        for piece in StrSplit(body, '{"icaoId"') {
+            if (A_Index == 1)
+                continue
+            st := RegExReplace('{"icaoId"' . piece, '"clouds"\s*:\s*\[[^\]]*\]', '"clouds":0')
+            lat := JsonNum(st, "lat"), lon := JsonNum(st, "lon"), obs := JsonNum(st, "obsTime")
+            if (lat == "" || lon == "" || obs == "" || nowEpoch - Integer(obs) > 3 * 3600)
+                continue
+            km := DistanceKm(Float(locLat), Float(locLon), Float(lat), Float(lon))
+            if (km < bestKm)
+                bestKm := km, best := st
+        }
+    }
+    if (best == "") {
+        LogAction("[Weather] no airport report within 50 km" . ((status == 200 || status == 204) ? "" : " (the service answered " . (status ? status : body) . ")") . "; asking MET Norway")
+        FetchWeatherMetNo()
+        return
+    }
+    r := MetarToWeather(JsonText(best, "wxString"), JsonText(best, "cover"), JsonNum(best, "visib"))
+    obsUtc := DateAdd("19700101000000", Integer(JsonNum(best, "obsTime")), "Seconds")
+    at := FormatTime(DateAdd(obsUtc, DateDiff(A_Now, A_NowUTC, "Seconds"), "Seconds"), "HH:mm")
+    name := RegExReplace(JsonText(best, "name"), ",.*$")
+    temp := JsonNum(best, "temp")
+    SetWeatherNow(r[1], r[2], temp, name . " airport (" . JsonText(best, "icaoId") . "), " . Round(bestKm) . " km away", at)
+}
+; METAR present weather and cloud cover -> [WMO code, text]. visib is in statute miles.
+MetarToWeather(wx, cover, visib) {
+    wx := " " . wx . " "
+    intensity := InStr(wx, " +") ? 2 : InStr(wx, " -") ? 0 : 1
+    if InStr(wx, "TS")
+        return [InStr(wx, "GR") ? 96 : 95, InStr(wx, "GR") ? "Thunderstorm with hail" : "Thunderstorm"]
+    if RegExMatch(wx, "SN|SG|PL|IC|GS")
+        return [InStr(wx, "SH") ? (intensity == 2 ? 86 : 85) : [71, 73, 75][intensity + 1], (InStr(wx, "RA") ? "Sleet" : InStr(wx, "SH") ? "Snow showers" : ["Light snow", "Snow", "Heavy snow"][intensity + 1])]
+    if InStr(wx, "FZRA") || InStr(wx, "FZDZ")
+        return [66, "Freezing rain"]
+    if InStr(wx, "RA") || InStr(wx, "UP")
+        return InStr(wx, "SH") ? [[80, 81, 82][intensity + 1], ["Light showers", "Rain showers", "Heavy showers"][intensity + 1]]
+                                : [[61, 63, 65][intensity + 1], ["Light rain", "Rain", "Heavy rain"][intensity + 1]]
+    if InStr(wx, "DZ")
+        return [[51, 53, 55][intensity + 1], ["Light drizzle", "Drizzle", "Heavy drizzle"][intensity + 1]]
+    if InStr(wx, "FG")
+        return [InStr(wx, "FZFG") ? 48 : 45, InStr(wx, "FZFG") ? "Freezing fog" : "Fog"]
+    ; mist, haze, smoke and dust count as fog while they cut the view below 3 km
+    if (IsNumber(visib) && Float(visib) * 1.609 < 3) {
+        for k, t in Map("BR", "Mist", "HZ", "Haze", "FU", "Smoke", "DU", "Dust", "SA", "Sand")
+            if InStr(wx, k)
+                return [45, t]
+    }
+    switch cover {
+        case "OVC", "OVX", "VV": return [3, "Overcast"]
+        case "BKN": return [3, "Mostly cloudy"]
+        case "SCT": return [2, "Partly cloudy"]
+        case "FEW": return [1, "Mainly clear"]
+    }
+    return [0, "Clear sky"]
+}
+OnMetNoReply(status, body) {
+    if (status != 200 || !InStr(body, '"timeseries"')) {
+        LogAction("[Weather] MET Norway did not answer (" . (status ? status : body) . "); asking Open-Meteo")
+        FetchWeatherOpenMeteo()
+        return
+    }
+    ; the entry for the current hour (the first one can be an hour old)
+    hour := FormatTime(A_NowUTC, "yyyy-MM-dd'T'HH") . ":00:00Z"
+    pos := InStr(body, '"time":"' . hour . '"')
+    if !pos
+        pos := InStr(body, '"time":"')
+    nxt := InStr(body, '{"time":"', , pos + 10)
+    entry := SubStr(body, pos, nxt ? nxt - pos : 4000)
+    if !RegExMatch(entry, '"next_1_hours"\s*:\s*\{\s*"summary"\s*:\s*\{\s*"symbol_code"\s*:\s*"([a-z_]+)"', &m)
+        && !RegExMatch(entry, '"next_6_hours"\s*:\s*\{\s*"summary"\s*:\s*\{\s*"symbol_code"\s*:\s*"([a-z_]+)"', &m) {
+        LogAction("[Weather] MET Norway's answer had no weather symbol; asking Open-Meteo")
+        FetchWeatherOpenMeteo()
+        return
+    }
+    r := MetSymbolToWeather(m[1])
+    SetWeatherNow(r[1], r[2], JsonNum(entry, "air_temperature"), "MET Norway forecast")
+}
+; MET Norway symbol code (clearsky_day, lightrainshowersandthunder_night...) -> [WMO code, text]
+MetSymbolToWeather(sym) {
+    s := RegExReplace(sym, "_(day|night|polartwilight)$")
+    if InStr(s, "thunder")
+        return [95, "Thunderstorm"]
+    lvl := (SubStr(s, 1, 5) == "light") ? 0 : (SubStr(s, 1, 5) == "heavy") ? 2 : 1
+    if InStr(s, "sleet")
+        return [66, ["Light sleet", "Sleet", "Heavy sleet"][lvl + 1]]
+    if InStr(s, "snow")
+        return InStr(s, "showers") ? [lvl == 2 ? 86 : 85, "Snow showers"] : [[71, 73, 75][lvl + 1], ["Light snow", "Snow", "Heavy snow"][lvl + 1]]
+    if InStr(s, "rain")
+        return InStr(s, "showers") ? [[80, 81, 82][lvl + 1], ["Light showers", "Rain showers", "Heavy showers"][lvl + 1]]
+                                   : [[61, 63, 65][lvl + 1], ["Light rain", "Rain", "Heavy rain"][lvl + 1]]
+    switch s {
+        case "fog": return [45, "Fog"]
+        case "cloudy": return [3, "Overcast"]
+        case "partlycloudy": return [2, "Partly cloudy"]
+        case "fair": return [1, "Mainly clear"]
+    }
+    return [0, "Clear sky"]
+}
+OnWeatherReply(status, body) {
     if (status != 200 || !RegExMatch(body, '"current"\s*:\s*(\{[^{}]*\})', &m)) {
-        weatherNow.error := status ? "the weather service answered " . status : body
-        LogAction("[Weather] update failed: " . weatherNow.error)
-        PushState()
+        WeatherFailed(status ? "the weather services answered " . status : body)
         return
     }
     code := JsonNum(m[1], "weather_code")
-    weatherNow.code := code, weatherNow.kind := WeatherKind(code), weatherNow.text := WeatherText(code)
-    weatherNow.temp := JsonNum(m[1], "temperature_2m"), weatherNow.at := FormatTime(, "HH:mm"), weatherNow.tick := A_TickCount, weatherNow.error := ""
-    LogAction("[Weather] " . weatherNow.text . " (code " . code . ", " . weatherNow.kind . "), " . weatherNow.temp . " C")
-    EnvTick()
-    PushState()
+    SetWeatherNow(code, "", JsonNum(m[1], "temperature_2m"), "Open-Meteo")
 }
 LocationSearch(q) {
     global locSearching, locResults
@@ -3333,15 +4096,16 @@ HandleEnvCommand(a, b, c) {
                 return
             r := locResults[i]
             locName := r.label, locLat := r.lat, locLon := r.lon, locResults := []
-            weatherNow := {kind: "", code: "", text: "", temp: "", at: "", tick: 0, error: ""}, weatherFetchTick := 0
+            weatherNow := {kind: "", code: "", text: "", temp: "", at: "", tick: 0, error: "", source: ""}, weatherFetchTick := 0
             LogAction("[Weather] place set to " . locName . " (" . locLat . ", " . locLon . ")")
             SaveSettings()
             UpdateSkyPalette()
             FetchWeather()
             EnvTick()
+            ScheduleTick()                              ; rows that follow the sun
         case "clearPlace":
             locName := "", locLat := "", locLon := "", locResults := []
-            weatherNow := {kind: "", code: "", text: "", temp: "", at: "", tick: 0, error: ""}, weatherFetchTick := 0
+            weatherNow := {kind: "", code: "", text: "", temp: "", at: "", tick: 0, error: "", source: ""}, weatherFetchTick := 0
             SaveSettings()
             EnvTick()
         case "refresh":
@@ -3360,7 +4124,7 @@ EnvState() {
     else {
         status := "Now: " . tod.slot
         if (k != "")
-            status .= ", " . StrLower(weatherNow.text) . (weatherNow.temp != "" ? ", " . Round(Float(weatherNow.temp)) . " °C" : "")
+            status .= ", " . StrLower(weatherNow.text) . (IsNumber(weatherNow.temp) ? ", " . Round(Float(weatherNow.temp)) . " °C" : "")
         status .= "."
         if IsObject(sun)
             status .= (sun.rise != "" ? " Sunrise " . sun.rise . "," : "") . (sun.set != "" ? " sunset " . sun.set . "." : "")
@@ -3372,8 +4136,10 @@ EnvState() {
         pct[blend.kind] := Round(blend.weather * 100)
     wline := ""
     if HasPlace()
-        wline := (weatherNow.error != "") ? "Weather could not be updated: " . weatherNow.error . "." : (weatherNow.at != "" ? "Weather updated at " . weatherNow.at . "." : "Getting the weather...")
-    return {auto: autoThemeEnabled, scope: autoWeatherScope, slots: AUTO_SLOTS, map: autoThemeMap, tod: tod.slot, weather: k,
+        wline := (weatherNow.error != "") ? "Weather could not be updated: " . weatherNow.error . "." : (weatherNow.at != "" ? "Weather from " . weatherNow.source . ", " . weatherNow.at . "." : "Getting the weather...")
+    ; the current weather for the flyout's header line (only while it is fresh)
+    wx := (HasPlace() && k != "") ? {code: weatherNow.code, text: weatherNow.text, temp: IsNumber(weatherNow.temp) ? Round(Float(weatherNow.temp)) : "", at: weatherNow.at, source: weatherNow.source} : ""
+    return {rise: IsObject(sun) ? sun.rise : "", set: IsObject(sun) ? sun.set : "", auto: autoThemeEnabled, scope: autoWeatherScope, slots: AUTO_SLOTS, map: autoThemeMap, tod: tod.slot, weather: k, wx: wx,
             place: locName, located: HasPlace() ? 1 : 0, results: locResults, searching: locSearching,
             status: status, wline: wline, showing: blend.label, weights: pct, strength: autoWeatherStrength,
             weatherUsed: blend.weather > 0 ? 1 : 0}
@@ -3390,7 +4156,8 @@ FactoryState() {
     s["TargetMonitorIDs"] := "2", s["InvertCurve"] := 0, s["Theme"] := "Lava Orange", s["Glass"] := 0, s["GlassOpacity"] := 65
     s["HotkeyUp"] := "^Up", s["HotkeyDown"] := "^Down", s["HotkeySWUp"] := "#Up", s["HotkeySWDown"] := "#Down"
     s["HotkeyFlip"] := "", s["PrimaryGuard"] := 0, s["WpIntensity"] := 70, s["WpFrost"] := 0, s["Lively"] := 1
-    s["Warmth"] := 0, s["Smooth"] := 1, s["Osd"] := 1, s["FreeMemory"] := 1
+    s["Warmth"] := 0, s["Osd"] := 1, s["FreeMemory"] := 1
+    s["TrayWheel"] := "auto", s["TrayWheelStep"] := 5, s["IdleDim"] := 0, s["IdleMinutes"] := 5, s["IdleLevel"] := 30
     s["WS_Enabled"] := 0, s["WS_Fade"] := 60
     s["Env_Auto"] := 0, s["Env_Scope"] := "always", s["Env_Strength"] := 45, s["Env_Place"] := "", s["Env_Lat"] := "", s["Env_Lon"] := ""
     for slotName, th in DefaultAutoThemeMap()
@@ -3419,14 +4186,15 @@ CollectState() {
     global hardwareStep, dimmingCurve, exponentialFactor, maxSoftwareDarkness, linkHardwareSoftware, linkAllDisplays, externalMonitorNum
     global invertCurve, hotkeyUpString, hotkeyDoString, hotkeySWUpString, hotkeySWDoString, currentHardwareBright, currentSoftwareDim
     global monitorSplitMode, monitorHW, monitorSW, dimStates, themeName, COLOR_SLOTS, THEMES, glassEnabled, glassOpacity
-    global schedEnabled, schedFade, schedIncludeIndependent, SCHED_ROWS, hotkeyFlipString, primaryGuardEnabled, wpIntensity, wpFrost, livelyEffects, warmth, smoothTransitions, osdEnabled, warmStates, warmSchedEnabled, warmFadeMin, warmPhases, autoThemeEnabled, autoWeatherScope, autoThemeMap, locName, locLat, locLon, autoWeatherStrength, manualTheme, memorySaver
+    global schedEnabled, schedFade, schedIncludeIndependent, SCHED_ROWS, hotkeyFlipString, primaryGuardEnabled, wpIntensity, wpFrost, livelyEffects, warmth, osdEnabled, warmStates, warmSchedEnabled, warmFadeMin, warmPhases, autoThemeEnabled, autoWeatherScope, autoThemeMap, locName, locLat, locLon, autoWeatherStrength, manualTheme, memorySaver
     s := Map()
     s["HardwareStep"] := hardwareStep, s["CurveType"] := dimmingCurve, s["ExponentialFactor"] := exponentialFactor
     s["MaxSoftwareDarkness"] := maxSoftwareDarkness, s["LinkHardwareSoftware"] := linkHardwareSoftware
     s["LinkAllDisplays"] := linkAllDisplays, s["TargetMonitorIDs"] := externalMonitorNum, s["InvertCurve"] := invertCurve, s["Theme"] := themeName
     s["Glass"] := glassEnabled, s["GlassOpacity"] := glassOpacity
     s["HotkeyFlip"] := hotkeyFlipString, s["PrimaryGuard"] := primaryGuardEnabled, s["WpIntensity"] := wpIntensity, s["WpFrost"] := wpFrost, s["Lively"] := livelyEffects
-    s["Warmth"] := warmth, s["Smooth"] := smoothTransitions, s["Osd"] := osdEnabled, s["FreeMemory"] := memorySaver
+    s["Warmth"] := warmth, s["Osd"] := osdEnabled, s["FreeMemory"] := memorySaver
+    s["TrayWheel"] := trayWheel, s["TrayWheelStep"] := trayWheelStep, s["IdleDim"] := idleDimEnabled, s["IdleMinutes"] := idleDimMinutes, s["IdleLevel"] := idleDimLevel
     s["WS_Enabled"] := warmSchedEnabled, s["WS_Fade"] := warmFadeMin
     s["Env_Auto"] := autoThemeEnabled, s["Env_Scope"] := autoWeatherScope, s["Env_Strength"] := autoWeatherStrength, s["Env_Place"] := locName, s["Env_Lat"] := locLat, s["Env_Lon"] := locLon
     for slotName, th in autoThemeMap
@@ -3477,7 +4245,7 @@ SetGlobalsFromState(s) {
     global hardwareStep, dimmingCurve, exponentialFactor, maxSoftwareDarkness, linkHardwareSoftware, linkAllDisplays, externalMonitorNum
     global invertCurve, hotkeyUpString, hotkeyDoString, hotkeySWUpString, hotkeySWDoString, currentHardwareBright, currentSoftwareDim
     global monitorSplitMode, monitorHW, monitorSW, dimStates, COLOR_SLOTS, THEMES, monitorHotkeys, themeName, glassEnabled, glassOpacity, AUTO_SLOTS
-    global schedEnabled, schedFade, schedIncludeIndependent, SCHED_ROWS, hotkeyFlipString, primaryGuardEnabled, wpIntensity, wpFrost, livelyEffects, warmth, smoothTransitions, osdEnabled, warmStates, warmSchedEnabled, warmFadeMin, warmPhases, autoThemeEnabled, autoWeatherScope, autoThemeMap, locName, locLat, locLon, autoWeatherStrength, manualTheme, memorySaver
+    global schedEnabled, schedFade, schedIncludeIndependent, SCHED_ROWS, hotkeyFlipString, primaryGuardEnabled, wpIntensity, wpFrost, livelyEffects, warmth, osdEnabled, warmStates, warmSchedEnabled, warmFadeMin, warmPhases, autoThemeEnabled, autoWeatherScope, autoThemeMap, locName, locLat, locLon, autoWeatherStrength, manualTheme, memorySaver
     if (s.Has("HotkeyFlip"))
         hotkeyFlipString := s["HotkeyFlip"]
     if (s.Has("WpIntensity") && IsNumber(s["WpIntensity"]))
@@ -3488,12 +4256,12 @@ SetGlobalsFromState(s) {
         livelyEffects := Integer(s["Lively"]) ? 1 : 0
     if (s.Has("Warmth") && IsNumber(s["Warmth"]))
         warmth := Clamp(s["Warmth"])
-    if (s.Has("Smooth") && IsNumber(s["Smooth"]))
-        smoothTransitions := Integer(s["Smooth"]) ? 1 : 0
     if (s.Has("Osd") && IsNumber(s["Osd"]))
         osdEnabled := Integer(s["Osd"]) ? 1 : 0
     if (s.Has("FreeMemory") && IsNumber(s["FreeMemory"]))
         memorySaver := Integer(s["FreeMemory"]) ? 1 : 0
+    SetTrayWheel(s.Get("TrayWheel", ""), s.Get("TrayWheelStep", ""))
+    SetIdleOptions(s.Get("IdleDim", ""), s.Get("IdleMinutes", ""), s.Get("IdleLevel", ""))
     if (s.Has("Env_Auto") && IsNumber(s["Env_Auto"]))
         autoThemeEnabled := Integer(s["Env_Auto"]) ? 1 : 0
     if s.Has("Env_Scope")
@@ -3568,6 +4336,7 @@ ApplyStateAndRefresh(s) {
     UpdateActiveHotkeys()
     SetScheduleEnabled(schedEnabled)
     SetWarmScheduleEnabled(warmSchedEnabled)
+    SyncIdleDim()
     UpdateSkyPalette()
     if (themeName == "Automatic" && !autoThemeEnabled)
         themeName := manualTheme
@@ -3581,10 +4350,12 @@ SaveSettings() {
     global iniFile, dimmingCurve, exponentialFactor, maxSoftwareDarkness, linkHardwareSoftware, linkAllDisplays, externalMonitorNum
     global hotkeyUpString, hotkeyDoString, hotkeySWUpString, hotkeySWDoString, hardwareStep, invertCurve
     global monitorSplitMode, monitorHW, monitorSW, dimStates, useDefaultsAtStartup, themeName, glassEnabled, glassOpacity
-    global schedEnabled, schedFade, schedIncludeIndependent, SCHED_ROWS, hotkeyFlipString, primaryGuardEnabled, wpIntensity, wpFrost, livelyEffects, warmth, smoothTransitions, osdEnabled, warmStates, warmSchedEnabled, warmFadeMin, warmPhases, autoThemeEnabled, autoWeatherScope, autoThemeMap, locName, locLat, locLon, autoWeatherStrength, manualTheme, memorySaver
+    global schedEnabled, schedFade, schedIncludeIndependent, SCHED_ROWS, hotkeyFlipString, primaryGuardEnabled, wpIntensity, wpFrost, livelyEffects, warmth, osdEnabled, warmStates, warmSchedEnabled, warmFadeMin, warmPhases, autoThemeEnabled, autoWeatherScope, autoThemeMap, locName, locLat, locLon, autoWeatherStrength, manualTheme, memorySaver
     try {
         IniWrite(wpIntensity, iniFile, "Settings", "WpIntensity"), IniWrite(wpFrost, iniFile, "Settings", "WpFrost"), IniWrite(livelyEffects, iniFile, "Settings", "Lively")
-        IniWrite(warmth, iniFile, "Settings", "Warmth"), IniWrite(smoothTransitions, iniFile, "Settings", "Smooth"), IniWrite(osdEnabled, iniFile, "Settings", "Osd"), IniWrite(memorySaver, iniFile, "Settings", "FreeMemory")
+        IniWrite(warmth, iniFile, "Settings", "Warmth"), IniWrite(osdEnabled, iniFile, "Settings", "Osd"), IniWrite(memorySaver, iniFile, "Settings", "FreeMemory")
+        IniWrite(trayWheel, iniFile, "Settings", "TrayWheel"), IniWrite(trayWheelStep, iniFile, "Settings", "TrayWheelStep")
+        IniWrite(idleDimEnabled, iniFile, "Settings", "IdleDim"), IniWrite(idleDimMinutes, iniFile, "Settings", "IdleMinutes"), IniWrite(idleDimLevel, iniFile, "Settings", "IdleLevel")
         IniWrite(warmSchedEnabled, iniFile, "WarmSchedule", "Enabled"), IniWrite(warmFadeMin, iniFile, "WarmSchedule", "FadeMinutes")
         IniWrite(autoThemeEnabled, iniFile, "Environment", "AutoTheme"), IniWrite(autoWeatherScope, iniFile, "Environment", "WeatherScope")
         IniWrite(autoWeatherStrength, iniFile, "Environment", "WeatherStrength"), IniWrite(manualTheme, iniFile, "Environment", "ManualTheme")
@@ -3627,15 +4398,16 @@ LoadSettings() {
     global iniFile, dimmingCurve, exponentialFactor, maxSoftwareDarkness, linkHardwareSoftware, linkAllDisplays, externalMonitorNum
     global hotkeyUpString, hotkeyDoString, hotkeySWUpString, hotkeySWDoString, hardwareStep, invertCurve, themeName
     global monitorSplitMode, monitorHW, monitorSW, dimStates, useDefaultsAtStartup, monitorHotkeys, THEMES, glassEnabled, glassOpacity, AUTO_SLOTS
-    global schedEnabled, schedFade, schedIncludeIndependent, SCHED_ROWS, hotkeyFlipString, primaryGuardEnabled, wpIntensity, wpFrost, livelyEffects, warmth, smoothTransitions, osdEnabled, warmStates, warmSchedEnabled, warmFadeMin, warmPhases, autoThemeEnabled, autoWeatherScope, autoThemeMap, locName, locLat, locLon, autoWeatherStrength, manualTheme, memorySaver
+    global schedEnabled, schedFade, schedIncludeIndependent, SCHED_ROWS, hotkeyFlipString, primaryGuardEnabled, wpIntensity, wpFrost, livelyEffects, warmth, osdEnabled, warmStates, warmSchedEnabled, warmFadeMin, warmPhases, autoThemeEnabled, autoWeatherScope, autoThemeMap, locName, locLat, locLon, autoWeatherStrength, manualTheme, memorySaver
     try {
         wpIntensity := IsNumber(tmp := IniRead(iniFile, "Settings", "WpIntensity", "")) ? Max(25, Min(100, Integer(tmp))) : 70
         wpFrost := IsNumber(tmp := IniRead(iniFile, "Settings", "WpFrost", "")) ? (Integer(tmp) ? 1 : 0) : 0
         livelyEffects := IsNumber(tmp := IniRead(iniFile, "Settings", "Lively", "")) ? (Integer(tmp) ? 1 : 0) : 1
         warmth := IsNumber(tmp := IniRead(iniFile, "Settings", "Warmth", "")) ? Clamp(tmp) : 0
-        smoothTransitions := IsNumber(tmp := IniRead(iniFile, "Settings", "Smooth", "")) ? (Integer(tmp) ? 1 : 0) : 1
         osdEnabled := IsNumber(tmp := IniRead(iniFile, "Settings", "Osd", "")) ? (Integer(tmp) ? 1 : 0) : 1
         memorySaver := IsNumber(tmp := IniRead(iniFile, "Settings", "FreeMemory", "")) ? (Integer(tmp) ? 1 : 0) : 1
+        SetTrayWheel(IniRead(iniFile, "Settings", "TrayWheel", ""), IniRead(iniFile, "Settings", "TrayWheelStep", ""))
+        SetIdleOptions(IniRead(iniFile, "Settings", "IdleDim", ""), IniRead(iniFile, "Settings", "IdleMinutes", ""), IniRead(iniFile, "Settings", "IdleLevel", ""))
         warmSchedEnabled := IsNumber(tmp := IniRead(iniFile, "WarmSchedule", "Enabled", "")) ? (Integer(tmp) ? 1 : 0) : 0
         autoThemeEnabled := IsNumber(tmp := IniRead(iniFile, "Environment", "AutoTheme", "")) ? (Integer(tmp) ? 1 : 0) : 0
         autoWeatherScope := (IniRead(iniFile, "Environment", "WeatherScope", "always") == "day") ? "day" : "always"
@@ -3735,7 +4507,7 @@ TryCreateHosts() {
         return true
     f := "", s := ""
     try {
-        f := CreateHostWindow("flyout", 340, 380)
+        f := CreateHostWindow("flyout", 340, 200)
         s := CreateHostWindow("settings", 760, 540)
     } catch as e {
         uiLastError := e.Message
@@ -3786,6 +4558,8 @@ RegisterDisplayPowerNotification(A_ScriptHwnd)
 if (primaryGuardEnabled)
     SetPrimaryGuard(1)
 SetTimer(() => UpdateDisplayState(), -200)
+SetTimer(GammaWatchTick, GAMMA_WATCH_MS)
+SyncIdleDim()
 if (schedEnabled)
     SetTimer(() => SetScheduleEnabled(1), -1500)
 if (warmSchedEnabled)
@@ -3805,6 +4579,15 @@ if (IsLogonLaunch())
     WaitForDesktop()
 RetryCreateHosts()
 LogAction("[UI] startup complete (window " . (uiReady ? "ready" : "pending") . ")")
+for _a in A_Args {
+    if (_a = "/restart")
+        LogAction("[UI] restarted for the new screen scale (" . A_ScreenDPI . " dpi)")
+    if (_a = "/open=flyout")
+        SetTimer(ShowDashboard, -300)
+    else if (_a = "/open=settings")
+        SetTimer(ShowSettingsWindow, -300)
+}
+SetTimer(CheckScreenScale, -10000)                        ; e.g. screens changed while the PC was asleep
 OnScriptExit(*) {
     global flyout, settings, powerNotifyHandle
     try SetTimer(CheckFocusLoss, 0)
@@ -3821,5 +4604,8 @@ OnScriptExit(*) {
         if (h != "")
             try h.ctl.Close()
     }
-    try ResetAllGammaRamps()
+    global scaleRestarting
+    try SaveLastLevels()
+    if (!scaleRestarting)
+        try ResetAllGammaRamps()
 }

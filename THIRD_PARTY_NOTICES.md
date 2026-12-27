@@ -82,9 +82,15 @@ The *Tokyo Night* and *Nord Frost* themes are inspired by the colour palettes of
 
 ## Weather and place search
 
-The automatic theme and the Sky theme use the free [Open-Meteo](https://open-meteo.com/) weather
-forecast and geocoding APIs. Weather data by Open-Meteo.com, licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Place names come from GeoNames via Open-Meteo.
+The automatic theme and the Sky theme use these free weather services, in this order:
+
+- Airport weather reports (METAR) from the [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/),
+  a US government work in the public domain.
+- [MET Norway](https://api.met.no/)'s locationforecast. Weather data from MET Norway (the Norwegian
+  Meteorological Institute), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- [Open-Meteo](https://open-meteo.com/)'s forecast and geocoding APIs. Weather data by Open-Meteo.com,
+  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Place names come from
+  GeoNames via Open-Meteo.
 Nothing from these services is bundled; they are called only while those features are in use.
 
 ## Microsoft Edge WebView2 Runtime

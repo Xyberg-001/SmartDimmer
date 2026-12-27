@@ -3,6 +3,77 @@
 All notable changes to Smart Dimmer are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+## [1.2.0] - 2026-12-27
+
+### Added
+- **Mouse wheel on the tray icon.** Point at the icon and scroll to change the brightness of the screen it is
+  on (its own sliders if it has them, the shared ones otherwise). By default the wheel moves the backlight where
+  Smart Dimmer controls it and software brightness where it does not; that and the change per notch (5 %) are on
+  the Hotkeys page.
+- **Schedule by the sun.** A schedule row can start at sunrise or sunset, or up to 2 hours before or after,
+  calculated on the PC for the chosen place. Sunrise and sunset are now accurate to the minute (they were
+  rounded down to 5 minutes).
+- **Dim when you are away.** Optional: after 1 to 60 minutes without mouse or keyboard input the screens fade to
+  a share of their picture, and come back when you return. Not used while a video, call or full-screen program
+  is running. Off by default; on the Brightness page, with a preview.
+
+### Fixed
+- Dimming was missing after the PC started until a slider was moved. A program that runs at logon (such as a
+  colour-matching tool) or the display driver replaced the screen's colour ramp after Smart Dimmer had set it, and
+  nothing put it back. A dimmed or warmed screen is now checked every 2 seconds and restored when its ramp is
+  gone, and also after a display change that keeps the same number of screens. If another program keeps
+  replacing the ramp, Smart Dimmer pauses instead of fighting it.
+- After a crash during a heavy disk scan, Smart Dimmer could start again with blank default settings: one
+  failed write test on its own folder sent it to `%LOCALAPPDATA%\SmartDimmer`. A folder that already holds
+  the settings now always stays the data folder, and the write test is tried three times.
+- **Empty window after the screens change.** When the main screen's scale changed while Smart Dimmer was
+  running (for example started with only the 125 % laptop panel, later used with only a 100 % monitor),
+  Windows shrank its windows and the page was not drawn: the flyout opened as an empty dark box. Smart
+  Dimmer now notices the new scale after a screen change or before opening a window and restarts itself
+  (keeping the screens' brightness and colour, and opening the window that was asked for).
+- **The bottom of the software brightness slider did nothing.** Software brightness was mapped from full
+  black to normal and then clamped at the darkest allowed level, so everything below that level gave the same
+  picture (with the darkest level at about 70 %, the bottom 20-30 % of the slider was dead). The slider is
+  now spread between the darkest allowed level and normal. The setting is labelled *How dark 0 % gets* and
+  shown as a percentage; the old note said lower values went darker, which was the wrong way round.
+- The curve preview follows the *Curve factor* and *How dark 0 % gets* sliders while they are dragged (it
+  used to change only on release). *Invert curve* and the curve factor are greyed out with the linear
+  curve, which they do not affect.
+- **Hotkeys and settings stay with the right screen.** Screens were numbered in Windows' order, which
+  changes when screens come and go: with the laptop lid closed an HDMI monitor became screen 1, so its
+  hotkeys (set for screen 2) did nothing, and screen 1's keys tried to change it through the laptop panel's
+  WMI control. Each screen now keeps a fixed number (the built-in panel is always 1, other screens get the
+  next free number when first seen, remembered by device path), and backlight goes through WMI only for the
+  real built-in panel, through DDC/CI for every other screen. Existing settings keep their meaning.
+- **Brightness hotkeys respond at once.** The on-screen bar appears the moment a key is pressed and the
+  screens are updated straight after; presses that arrive while a monitor is still being written are merged
+  into one write of the latest level. Monitor and laptop handles are looked up once instead of on every
+  press, a level a screen already has is not sent again, the settings file is written once the changes
+  settle, and the main-screen power check pauses while brightness is being changed. A press used to wait
+  for all of that (about 200 ms or more); the monitor's own DDC/CI write (about 60 ms) is the only wait left.
+
+### Changed
+- The *Smooth transitions* switch is gone: software brightness always changes at once, and warmth
+  always fades gently when it jumps (the warmth schedule keeps its own transition setting).
+- **Compact flyout.** Tighter spacing, smaller readouts, switches and title bar, and the explanations moved
+  into tooltips on the section headings: the flyout is about a third shorter (941 to 590 px with one
+  screen). Its height now follows its content, so there is no empty space below the last section.
+  Brightness and Screens are one *Brightness* section: the shared sliders (while any screen follows them),
+  then each screen with its *Own sliders* switch and, when on, its own sliders in place; the note about
+  hidden shared sliders is gone. The brightness schedule's section left the flyout; it is switched on
+  and edited on the Schedule page in Settings.
+- The Screens page is merged into the Brightness page: the per-screen ticks, *Identify screens* and the
+  main-screen tools are now a *Screens* section below the dimming curve.
+- The flyout and Settings windows have rounded corners in the solid look too, not only with glass.
+- The flyout's header shows the chosen place and its current weather (for example *Karachi · 30° partly
+  cloudy*) while the automatic theme or the Sky theme uses them; otherwise it shows the version as before.
+- **More accurate weather.** The current weather now comes from the nearest airport's weather report
+  (METAR, NOAA Aviation Weather Center) when a station within 50 km reported in the last 3 hours: real
+  measurements, including mist and haze. Without one, MET Norway's forecast for the current hour is used,
+  and Open-Meteo only when neither answers. Settings and the flyout's header tooltip name the source.
+
 ## [1.1.0] - 2026-09-26
 
 ### Fixed

@@ -17,10 +17,12 @@ a flyout, global hotkeys and a time-of-day schedule. Standalone executable, no i
 - **Warmth.** A colour-temperature slider from neutral to 1900 K that cuts blue light in the
   evening, on any screen, with an f.lux-style schedule: Daytime, Evening and Bedtime, each with a
   start time and a warmth, gentle transitions and a timeline of your day.
-- **Schedule.** Up to 8 time-of-day entries for backlight and software brightness, with optional
+- **Tray wheel.** Scroll over the tray icon to change the brightness of that screen.
+- **Dim when you are away.** Optionally fades the screens after some minutes without input, except during
+  videos, calls and full-screen programs, and restores them when you return.
+- **Schedule.** Up to 8 entries for backlight and software brightness, by the clock or relative to sunrise and sunset, with optional
   fading, wrapping past midnight, paused automatically when you adjust something by hand.
-- **On-screen indicator.** Hotkeys show the new level in a small themed bar on the screen, and
-  software changes fade smoothly instead of jumping.
+- **On-screen indicator.** Hotkeys show the new level at once in a small themed bar on the screen.
 - **Dimming curve.** Linear or exponential mapping with a live preview, invert option and a limit on
   how dark software dimming can go.
 - **Themes by time of day and weather.** An automatic mode blends a theme for morning, day, evening
@@ -31,14 +33,14 @@ a flyout, global hotkeys and a time-of-day schedule. Standalone executable, no i
   Night, Nord Frost, Graphite, Cyber Neon, Northern Lights), a Custom theme, a *Wallpaper* theme that builds its
   palette from the wallpaper of the screen each window is on, and a *Sky* theme that follows the sun
   and the weather. Every preset can be edited colour by colour. *Amber Night* has no blue in it, for use at night.
-- **Glass.** Windows acrylic blur behind the windows with adjustable tint, rounded corners, and an
+- **Glass.** Windows acrylic blur behind the windows with adjustable tint, and an
   optional frosted copy of the wallpaper behind the glass.
 - **Primary display tools.** Swap the primary display with one click or a hotkey, and optionally let
   Smart Dimmer promote the next display when the primary stops receiving power.
 - **Defaults.** Save the whole configuration, restore it, factory-reset, or load your defaults at
   every start.
 
-| Settings: Screens | Settings: Hotkeys |
+| Settings: Brightness, Screens section | Settings: Hotkeys |
 |---|---|
 | ![Screens](assets/screenshots/settings-screens.png) | ![Hotkeys](assets/screenshots/settings-hotkeys.png) |
 
@@ -77,7 +79,7 @@ On-screen indicator, shown when a brightness hotkey is used:
 
 ## Install
 
-1. Download `SmartDimmer-v1.1.0-win64.zip` from the [Releases](https://github.com/Xyberg-001/SmartDimmer/releases) page and extract it
+1. Download `SmartDimmer-v1.2.0-win64.zip` from the [Releases](https://github.com/Xyberg-001/SmartDimmer/releases) page and extract it
    into a folder of your choice. Portable use (Documents, Desktop, a tools folder) keeps the settings
    next to the exe; in a folder you cannot write to, such as `Program Files`, they go to
    `%LOCALAPPDATA%\SmartDimmer` instead.
@@ -95,13 +97,13 @@ The flyout is for everyday adjusting; Settings is for things you set once. Esc c
 - **Tray icon**: left click shows or hides the flyout; right click opens the menu (Settings, Swap
   primary display, Exit).
 - **Flyout**: *Brightness* has the shared Backlight and Software brightness sliders, each with a tick
-  per screen underneath: untick a screen to stop that adjustment on it at once. *Screens* has an
-  *Own sliders* switch for each screen; its own sliders carry the same two ticks. *Warmth* tints the
-  screens towards orange, with its own tick per screen, so it works without software brightness. *Schedule* turns
-  the schedule on or off; *Edit ›* opens its page. The header buttons make the next screen the main
+  per screen underneath (untick a screen to stop that adjustment on it at once), then every screen with
+  an *Own sliders* switch; its own sliders open right there and carry the same two ticks. *Warmth* tints the
+  screens towards orange, with its own tick per screen, so it works without software brightness. The brightness schedule is
+  set up and switched on in Settings > *Schedule*. The header buttons make the next screen the main
   one (⇄), identify the screens (👁) and open Settings (⚙).
-- **Settings**: *Brightness* (how the sliders behave, dimming curve), *Warmth* (the warmth schedule), *Screens* (the same per-screen
-  ticks, main screen), *Hotkeys*, *Schedule*, *Appearance*, *General* (start with Windows, defaults,
+- **Settings**: *Brightness* (how the sliders behave, dimming curve), *Warmth* (the warmth schedule), with the per-screen ticks and the
+  main screen under *Brightness* too, *Hotkeys*, *Schedule*, *Appearance*, *General* (start with Windows, defaults,
   about).
 - **Backlight vs software brightness**: backlight changes the monitor itself; software brightness
   darkens the picture and can go below the monitor's minimum. Unticking software brightness on a
@@ -122,9 +124,12 @@ The complete reference of every control and every INI key is in [docs/SETTINGS.m
 | `SmartDimmer.lnk` | Startup folder | created by *Start with Windows* |
 
 Smart Dimmer makes no network connections, except one opt-in feature. When the automatic theme or
-the Sky theme is in use and you have chosen a place, it asks [Open-Meteo](https://open-meteo.com/)
-for the current weather every 20 minutes. Only the place's coordinates are sent, and searching for a
-place sends the name you type. Sunrise and sunset are calculated on your PC.
+the Sky theme is in use and you have chosen a place, it fetches the current weather every 20 minutes:
+the nearest airport's weather report from the [NOAA Aviation Weather Center](https://aviationweather.gov/)
+when a station within 50 km has reported in the last 3 hours (measured, so the most accurate), otherwise
+[MET Norway](https://api.met.no/)'s forecast for the hour, otherwise [Open-Meteo](https://open-meteo.com/).
+Only the place's coordinates are sent (to the airport search, an area around them), and searching for
+a place sends the name you type to Open-Meteo. Sunrise and sunset are calculated on your PC.
 
 ## Building from source
 
@@ -133,7 +138,7 @@ Requirements: [AutoHotkey v2](https://www.autohotkey.com/) with its compiler (Ah
 
 ```powershell
 .\build.ps1          # -> dist\SmartDimmer.exe
-.\build.ps1 -Zip     # -> dist\SmartDimmer-v1.1.0-win64.zip
+.\build.ps1 -Zip     # -> dist\SmartDimmer-v1.2.0-win64.zip
 ```
 
 To run uncompiled during development: `"C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe" src\SmartDimmer.ahk`
@@ -160,8 +165,8 @@ touching your monitors in [docs/TESTING.md](docs/TESTING.md).
   and that no other program (monitor OSD software, RGB tools) holds the DDC channel. The log shows
   `DDC/CI failed for monitor #n` when the monitor refuses the command. Software brightness is the
   fallback.
-- **The laptop screen does not react.** Screen 1 is driven through WMI; some docks and external-GPU
-  setups renumber screens. Use *Identify screens* and check the ticks on the *Screens* page.
+- **The laptop screen does not react.** The built-in panel is driven through WMI; use *Identify screens*
+  and check its ticks under *Screens* on the Brightness page.
 - **Hotkey does not work.** Another program may own it (the log shows `could not bind`). Pick a
   different combination.
 - **Glass is not transparent.** Glass needs Windows 10 1803+ and *Transparency effects* enabled in
@@ -170,8 +175,8 @@ touching your monitors in [docs/TESTING.md](docs/TESTING.md).
   repair it (link above). Hotkeys and the schedule keep working meanwhile.
 - **Something went wrong.** Errors are written to `SmartDimmerDebug.log` (General > Open folder)
   instead of interrupting you; attach that file to an issue.
-- **Making another screen main renumbered my screens.** Windows does that; the screen names stay
-  correct, and the Screens page shows which ticks apply to which screen.
+- **Screen numbers.** Each screen keeps its number whatever Windows does (the laptop panel is always 1),
+  so hotkeys and ticks stay with the right screen when you close the lid or plug screens in and out.
 
 ## Contributing
 
